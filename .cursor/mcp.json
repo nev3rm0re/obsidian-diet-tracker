@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "diet-tracker": {
+      "command": "node",
+      "args": ["./mcp-server/dist/index.js"],
+      "env": {
+        "VAULT_PATH": "/Users/4ev3rm0re/Obsidian"
+      }
+    }
+  }
+}

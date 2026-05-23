@@ -1,0 +1,49 @@
+ingredient,unit,kcal,protein_g,fat_g,carbs_g,fiber_g,notes
+greek_yogurt_strawberry,100g,140.8,3.04,8,14.08,0,Mercadona Hacendado flavored portion 125g
+greek_yogurt_natural_hacendado,100g,129,3.9,10.8,3.9,0,Mercadona Hacendado yogur griego natural; label values; saturated fat 6.7g/100g; sugar 3.9g (no added sugar — natural lactose); salt 0.12g; calcium 141mg. NOTE: Spanish "griego" is unstrained — only 3.9g P/100g vs 8-10g for true strained Greek (Fage/skyr). Fat-dense relative to protein; superseded as Tier 1 base by light/skyr.
+greek_yogurt_light_hacendado,100g,60,5.8,2,4.7,0,"Mercadona Hacendado yogur griego ligero (light/reduced fat); label values per 100g (user-verified 2026-05-14). ~50% more protein and ~80% less fat than full-fat natural. Preferred Tier 1 yogurt base in absence of skyr."
+greek_yogurt_skyr_hacendado,100g,63,11,0.2,4,0,"Mercadona Hacendado yogur skyr (or any 'alto en proteínas'); est. from typical skyr label. Highest-protein, lowest-fat yogurt option. NOTE: not always stocked at all Mercadona locations (flagged 2026-05-12) — light is the fallback."
+protein_pudding,1unit,92,12,,,,brand-dependent
+whey,1scoop,110,24,,,,~30g scoop
+casein,1scoop,120,24,,,,~30g scoop
+whole_milk,100ml,60,3,3.5,4.8,0,
+semidesnatada_milk_hacendado,100ml,47,3.2,1.5,4.8,0,"Mercadona Hacendado semidesnatada (semi-skimmed); typical Spanish 1.5% fat. User switched from whole milk 2026-05-14 to reduce fat-ceiling pressure. Use as default for shakes, puree, etc."
+egg_whole_large,1egg,90,6,6,0.5,0,~62g edible
+egg_yolk_large,1yolk,55,2.7,4.5,0.6,0,
+egg_white_large,1egg,17,3.6,0,0.2,0,
+panceta_curada,100g,450,25,38,0,0,Mercadona sliced; varies ±15%
+heinz_baked_beans,1can_415g,330,20,3,60,20,
+avocado,100g,160,2,15,9,7,
+avocado_small,1unit_90g_flesh,144,1.8,13.5,8.1,6.3,user measured: 1 small avocado = 90g edible flesh
+grana_padano,100g,398,33,29,0,0,
+integral_spaghetti_dry,100g,345,13.5,2.4,62,10,
+dorada_beer,100ml,42,0.4,0,3.5,0,Canarian lager 4.7% ABV
+dorada_beer_na,100ml,31,0.2,0,7.2,0,Canarian non-alcoholic; 330ml can = 102 kcal
+tomato_frito,100g,81,1.4,3,11.6,0,standard Spanish tomato frito (fried tomato sauce); label values
+sugar_white,1tsp_4g,16,0,0,4,0,
+sardines_olive_oil_hacendado,1can_eaten,285,17,24,0.6,0,Mercadona Hacendado; 84g drained sardines + ~4g oil that clings; oil pool left in can. 0.66g salt. Halve for half-can.
+sardines_olive_oil_hacendado_drained_per100g,100g_drained,289,20,23,0.7,0,Mercadona Hacendado label value; per 100g of drained sardines
+chicken_thigh_bone_in_skin_on_raw,100g_edible_raw,210,18,15,0,0,"USDA values for meat + skin (no bone) per 100g raw; NOT as-purchased weight. Apply ~70% edible yield from bone-in purchase weight. Varies ±10% by bird."
+baby_potato_raw,100g_raw,77,2,0.1,17,2,typical values; whole-food low variance
+tuna_olive_oil_hacendado_drained,100g_drained,245,21,18,0.9,0,Mercadona Hacendado label value; per 100g drained. 0.9g salt.
+mandarin_peeled,100g,53,0.8,0.3,13.3,1.8,typical values; whole-food low variance
+orange_peeled,100g,47,0.9,0.1,11.8,2.4,"USDA typical for fresh oranges, peeled edible portion. Large orange ~300 g peeled = 141 kcal / 2.7 P / 0.3 F / 35.4 C / 7.2 Fib. Slightly higher fiber, slightly lower carb density than mandarins."
+integral_bread,1slice_31.5g,70,2.9,1.21,12,2,label values per slice; salt 0.38g/slice
+white_toast_blanco,1slice_30g,80,2.5,1,15,0.5,standard white sandwich toast (Blanco/Bimbo style); est. from label
+salmon_fillet_raw,100g_raw,208,20,13,0,0,Atlantic farmed; typical USDA values ±10% by cut
+potato_puree_powder,100g_powder,345,7.5,0.8,73.6,7,dry powder only; user adds 150ml whole milk per ~60g serving
+chocapic_cereal_dry,100g,381,6.5,4.5,77,4,Nestlé Chocapic; est. from label; 1 handful dry ~35g
+peanut_mms,100g,513,10.3,26,57,~2.9,Mars Peanut M&Ms Spain 200g share bag; per-100g label values; portion 36g = 196 kcal / 3.7P / 10F / 20C; sugar 53g/100g; sat fat 10g/100g; salt 0.11g/100g; fiber est.
+light_beer,100ml,28,0,0,3.5,0,generic light/clara beer est.; varies by brand ±20%
+mcdonalds_double_qpc,1burger,741,47,43,43,3,McDonald's Spain Double Quarter Pounder with Cheese; est. from label
+mcdonalds_fries_large,1portion,444,5,20,59,5,McDonald's Spain large fries; est. from label
+nesquik_powder,100g,375,5,4.5,77,0,Nestlé Nesquik instant chocolate; est. from label
+cola_can,1can_330ml,139,0,0,35,0,standard Coca-Cola 330ml; est. from label; ~10.6g sugar per 100ml
+mixed_berries_frozen_hacendado,100g,40,0,0,6.4,5,Mercadona Hacendado frozen mixed berries (frutos rojos); 300g pack; label values for kcal/P/F/C; fiber est. ~5g (not on label) — typical raspberry/blackberry-heavy mix; sugar 6.1g/100g; salt 0.9g/100g per label (unusually high — verify next pack)
+avena_crunchy_hacendado,100g,387,13,5.8,66,9.5,Mercadona Hacendado avena crunchy; label values; saturated fat 1.0g; sugar 4.6g/100g (low); salt 0.2g; functionally equivalent to plain oats on fiber — clean Tier 1 base
+arroz_ultracongelado_hacendado,1pouch_167g,211,4.5,0.5,47,0.7,Mercadona Hacendado arroz ultracongelado (frozen rice pouch); label values; salt 0.01g; smaller than typical microwave rice pouches (250g) — note serving size when planning
+chicken_leg_bone_in_skin_on_hacendado_raw,100g_edible_raw,135,18,6.9,0,0,"Mercadona muslos de pollo con hueso y piel; label values describe EDIBLE PORTION (deboned, ~skinless lean meat) per 100g raw, NOT as-purchased weight. Salt 0.26g. To compute from bone-in purchase weight, apply ~70% edible yield. Pack size varies 650–750 g (~2 legs per pack, ~325–375 g raw per leg). Example: 375 g raw bone-in → ~262 g edible → ~354 kcal / 47 P / 18 F."
+apple_cider_vinegar,1tbsp_15ml,3,0,0,0.1,0,"Negligible macros at typical sauce volumes. Use in tzatziki-style yogurt sauce, dressings, marinades. Acid lever for taste, not nutrition."
+spaghetti_bontri,100g,344,12,2,68,3,"Bontri brand spaghetti (not integral/whole grain); label values per 100g dry. Higher carbs and lower fiber than integral (68g C / 3g Fib vs 62g C / 10g Fib per 100g). 175g serving = 602 kcal / 21P / 3.5F / 119C / 5.25Fib."
+tropical_limon_beer,100ml,38,0,0,6.3,0,"Tropical Limón 2% ABV; label values per 330ml can (124 kcal / 20.8g C / 15.5g sugars — sugars are a subset of carbs not an addition); per-100ml computed. ~36 kcal from alcohol + ~83 kcal from carbs = ~119; 5 kcal gap is label rounding. Full can = 124 kcal / 0P / 0F / 20.8C."
+,,,,,,,
