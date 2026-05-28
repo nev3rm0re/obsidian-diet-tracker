@@ -1,0 +1,247 @@
+export type LotState = "closed" | "open" | "leftover";
+export type UrgencyTier = "expired" | "critical" | "soon" | "ok" | "unknown";
+
+export interface InventoryLot {
+	id: string;
+	ingredient_id: string;
+	label: string;
+	state: LotState;
+	quantity: number | null;
+	unit: string;
+	expiry_date: string;
+	opened_date: string;
+	days_after_open: number | null;
+	pack_size: number | null;
+	skip_use_first: boolean;
+	notes: string;
+}
+
+export interface LotUrgency {
+	daysLeft: number | null;
+	tier: UrgencyTier;
+	useBy: string | null;
+}
+
+function parseBool(val: string | undefined): boolean {
+	if (!val || !val.trim()) return false;
+	const v = val.trim().toLowerCase();
+	return v === "true" || v === "1" || v === "yes";
+}
+
+function parseCSVLine(line: string): string[] {
+	const result: string[] = [];
+	let current = "";
+	let inQuotes = false;
+
+	for (let i = 0; i < line.length; i++) {
+		const char = line[i];
+		if (char === '"') {
+			if (inQuotes && line[i + 1] === '"') {
+				current += '"';
+				i++;
+			} else {
+				inQuotes = !inQuotes;
+			}
+		} else if (char === "," && !inQuotes) {
+			result.push(current.trim());
+			current = "";
+		} else {
+			current += char;
+		}
+	}
+	result.push(current.trim());
+	return result;
+}
+
+export function parseInventoryLotsCSV(content: string): InventoryLot[] {
+	const lines = content.trim().split("\n").filter(line => line.trim() && !line.startsWith("#"));
+	if (lines.length <= 1) return [];
+
+	const lots: InventoryLot[] = [];
+
+	for (let i = 1; i < lines.length; i++) {
+		const parts = parseCSVLine(lines[i]);
+		if (parts.length < 1 || !parts[0]) continue;
+
+		const state = (parts[3] || "closed") as LotState;
+		const validState = ["closed", "open", "leftover"].includes(state) ? state : "closed";
+
+		const hasSkipUseFirst = parts.length >= 12;
+		const hasPackSize = parts.length >= 11;
+		lots.push({
+			id: parts[0] || "",
+			ingredient_id: parts[1] || "",
+			label: parts[2] || "",
+			state: validState,
+			quantity: parts[4] ? parseFloat(parts[4]) : null,
+			unit: parts[5] || "",
+			expiry_date: parts[6] || "",
+			opened_date: parts[7] || "",
+			days_after_open: parts[8] ? parseInt(parts[8], 10) : null,
+			pack_size: hasPackSize && parts[9] ? parseFloat(parts[9]) : null,
+			skip_use_first: hasSkipUseFirst ? parseBool(parts[10]) : false,
+			notes: hasSkipUseFirst ? (parts[11] || "") : hasPackSize ? (parts[10] || "") : (parts[9] || "")
+		});
+	}
+
+	return lots;
+}
+
+export function formatInventoryLotsCSV(lots: InventoryLot[]): string {
+	const header = "id,ingredient_id,label,state,quantity,unit,expiry_date,opened_date,days_after_open,pack_size,skip_use_first,notes";
+	const rows = lots.map(lot => {
+		const notes = lot.notes.includes(",") || lot.notes.includes('"')
+			? `"${lot.notes.replace(/"/g, '""')}"`
+			: lot.notes;
+		const label = lot.label.includes(",") || lot.label.includes('"')
+			? `"${lot.label.replace(/"/g, '""')}"`
+			: lot.label;
+
+		return [
+			lot.id,
+			lot.ingredient_id,
+			label,
+			lot.state,
+			lot.quantity ?? "",
+			lot.unit,
+			lot.expiry_date,
+			lot.opened_date,
+			lot.days_after_open ?? "",
+			lot.pack_size ?? "",
+			lot.skip_use_first ? "true" : "",
+			notes
+		].join(",");
+	});
+
+	return [header, ...rows].join("\n");
+}
+
+export function generateLotId(): string {
+	return `lot-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+}
+
+export function computeUseBy(lot: InventoryLot, today: Date = new Date()): Date | null {
+	const dates: Date[] = [];
+
+	if (lot.expiry_date) {
+		const expiry = new Date(lot.expiry_date + "T00:00:00");
+		if (!isNaN(expiry.getTime())) dates.push(expiry);
+	}
+
+	if (lot.opened_date && lot.days_after_open !== null) {
+		const opened = new Date(lot.opened_date + "T00:00:00");
+		if (!isNaN(opened.getTime())) {
+			const afterOpen = new Date(opened);
+			afterOpen.setDate(afterOpen.getDate() + lot.days_after_open);
+			dates.push(afterOpen);
+		}
+	}
+
+	if (dates.length === 0) return null;
+	return dates.reduce((earliest, d) => d < earliest ? d : earliest);
+}
+
+export function computeUrgency(
+	lot: InventoryLot,
+	today: Date = new Date(),
+	criticalDays: number = 1,
+	soonDays: number = 3
+): LotUrgency {
+	const useByDate = computeUseBy(lot, today);
+
+	if (!useByDate) {
+		return { daysLeft: null, tier: "unknown", useBy: null };
+	}
+
+	const todayStart = new Date(today);
+	todayStart.setHours(0, 0, 0, 0);
+	const useByStart = new Date(useByDate);
+	useByStart.setHours(0, 0, 0, 0);
+	const msPerDay = 24 * 60 * 60 * 1000;
+	const daysLeft = Math.ceil((useByStart.getTime() - todayStart.getTime()) / msPerDay);
+	const useBy = useByDate.toISOString().split("T")[0];
+
+	if (daysLeft < 0) return { daysLeft, tier: "expired", useBy };
+	if (daysLeft <= criticalDays) return { daysLeft, tier: "critical", useBy };
+	if (daysLeft <= soonDays) return { daysLeft, tier: "soon", useBy };
+	return { daysLeft, tier: "ok", useBy };
+}
+
+export function sortLotsByFEFO(lots: InventoryLot[], today: Date = new Date()): InventoryLot[] {
+	const statePriority = (state: LotState) => {
+		switch (state) {
+			case "leftover": return 0;
+			case "open": return 1;
+			case "closed": return 2;
+			default: return 3;
+		}
+	};
+
+	return [...lots].sort((a, b) => {
+		const stateDiff = statePriority(a.state) - statePriority(b.state);
+		if (stateDiff !== 0) return stateDiff;
+
+		const useByA = computeUseBy(a, today);
+		const useByB = computeUseBy(b, today);
+		if (useByA && useByB) {
+			const diff = useByA.getTime() - useByB.getTime();
+			if (diff !== 0) return diff;
+		} else if (useByA && !useByB) return -1;
+		else if (!useByA && useByB) return 1;
+
+		return (a.quantity ?? 0) - (b.quantity ?? 0);
+	});
+}
+
+export function getExpiringLots(
+	lots: InventoryLot[],
+	limit: number = 5,
+	today: Date = new Date(),
+	maxDays: number = 3,
+	skipIngredientIds?: ReadonlySet<string>
+): Array<InventoryLot & { urgency: LotUrgency }> {
+	return lots
+		.filter(l => (l.quantity ?? 0) > 0)
+		.filter(l => !l.skip_use_first)
+		.filter(l => !skipIngredientIds?.has(l.ingredient_id))
+		.map(lot => {
+			let urgency = computeUrgency(lot, today);
+			if (urgency.tier === "unknown" && (lot.state === "open" || lot.state === "leftover")) {
+				urgency = { daysLeft: null, tier: "soon", useBy: null };
+			}
+			return { lot, urgency };
+		})
+		.filter(({ urgency }) => ["expired", "critical", "soon"].includes(urgency.tier))
+		.filter(({ urgency }) => urgency.daysLeft === null || urgency.daysLeft <= maxDays)
+		.sort((a, b) => {
+			const tierOrder: Record<UrgencyTier, number> = { expired: 0, critical: 1, soon: 2, ok: 3, unknown: 4 };
+			const tierDiff = tierOrder[a.urgency.tier] - tierOrder[b.urgency.tier];
+			if (tierDiff !== 0) return tierDiff;
+			const stateDiff = (a.lot.state === "leftover" ? 0 : a.lot.state === "open" ? 1 : 2)
+				- (b.lot.state === "leftover" ? 0 : b.lot.state === "open" ? 1 : 2);
+			if (stateDiff !== 0) return stateDiff;
+			return (a.urgency.daysLeft ?? 999) - (b.urgency.daysLeft ?? 999);
+		})
+		.slice(0, limit)
+		.map(({ lot, urgency }) => ({ ...lot, urgency }));
+}
+
+const COUNT_UNITS = ["can", "unit", "bottle", "pack", "large", "medium", "egg"];
+
+export function shouldDeductOnLog(lot: InventoryLot): boolean {
+	if (lot.state === "open" || lot.state === "leftover") return true;
+
+	const qty = lot.quantity ?? 0;
+	if (qty <= 0) return false;
+
+	const unit = lot.unit.toLowerCase();
+	const isCountUnit = COUNT_UNITS.some(c => unit.includes(c));
+
+	if (lot.state === "closed" && isCountUnit && qty > 1) return true;
+
+	return false;
+}
+
+export function findLotsForIngredient(lots: InventoryLot[], ingredientId: string): InventoryLot[] {
+	return lots.filter(l => l.ingredient_id === ingredientId && (l.quantity ?? 0) > 0);
+}

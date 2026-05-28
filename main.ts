@@ -1,14 +1,34 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
-import { DashboardView, VIEW_TYPE_DASHBOARD } from "./src/views/DashboardView";
-import { IngredientsView, VIEW_TYPE_INGREDIENTS } from "./src/views/IngredientsView";
-import { InventoryView, VIEW_TYPE_INVENTORY } from "./src/views/InventoryView";
-import { MealPlannerView, VIEW_TYPE_MEAL_PLANNER } from "./src/views/MealPlannerView";
-import { MealTemplatesView, VIEW_TYPE_MEAL_TEMPLATES } from "./src/views/MealTemplatesView";
-import { TargetPhasesView, VIEW_TYPE_TARGET_PHASES } from "./src/views/TargetPhasesView";
+import { DashboardView } from "./src/views/DashboardView";
+import { IngredientsView } from "./src/views/IngredientsView";
+import { InventoryView } from "./src/views/InventoryView";
+import { MealPlannerView } from "./src/views/MealPlannerView";
+import { MealTemplatesView } from "./src/views/MealTemplatesView";
+import { TargetPhasesView } from "./src/views/TargetPhasesView";
+import {
+	VIEW_TYPE_DASHBOARD,
+	VIEW_TYPE_INGREDIENTS,
+	VIEW_TYPE_INVENTORY,
+	VIEW_TYPE_MEAL_PLANNER,
+	VIEW_TYPE_MEAL_TEMPLATES,
+	VIEW_TYPE_TARGET_PHASES
+} from "./src/diet-tracker-nav";
 import { DietTrackerSettings, DietTrackerSettingTab, DEFAULT_SETTINGS } from "./src/settings";
 
 export default class DietTrackerPlugin extends Plugin {
 	settings: DietTrackerSettings;
+	/** Set from Ingredients view; consumed when Inventory view opens. */
+	private pendingInventoryAdd: string | null = null;
+
+	setPendingInventoryAdd(ingredientId: string) {
+		this.pendingInventoryAdd = ingredientId;
+	}
+
+	takePendingInventoryAdd(): string | null {
+		const id = this.pendingInventoryAdd;
+		this.pendingInventoryAdd = null;
+		return id;
+	}
 
 	async onload() {
 		await this.loadSettings();
@@ -45,13 +65,13 @@ export default class DietTrackerPlugin extends Plugin {
 
 		this.addSettingTab(new DietTrackerSettingTab(this.app, this));
 
-		this.addRibbonIcon("apple", "Diet Tracker Dashboard", () => {
+		this.addRibbonIcon("apple", "Open Weight Tracker", () => {
 			this.activateDashboard();
 		});
 
 		this.addCommand({
 			id: "open-diet-tracker-dashboard",
-			name: "Open Dashboard",
+			name: "Open Weight Tracker",
 			callback: () => {
 				this.activateDashboard();
 			},
@@ -83,7 +103,7 @@ export default class DietTrackerPlugin extends Plugin {
 
 		this.addCommand({
 			id: "open-meal-templates",
-			name: "Open Meal Templates",
+			name: "Open Template Browser",
 			callback: () => {
 				this.activateMealTemplates();
 			},
@@ -106,142 +126,55 @@ export default class DietTrackerPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
-	async activateDashboard() {
+	/** Switch the given leaf (or active leaf) to another diet tracker view */
+	async navigateToView(viewType: string, leaf?: WorkspaceLeaf) {
+		const targetLeaf = leaf ?? this.app.workspace.getMostRecentLeaf();
+		if (!targetLeaf) return;
+		await targetLeaf.setViewState({ type: viewType, active: true });
+	}
+
+	private async activateView(viewType: string) {
 		const { workspace } = this.app;
 
 		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_DASHBOARD);
+		const leaves = workspace.getLeavesOfType(viewType);
 
 		if (leaves.length > 0) {
 			leaf = leaves[0];
 		} else {
 			leaf = workspace.getLeaf("tab");
 			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_DASHBOARD,
-					active: true,
-				});
+				await leaf.setViewState({ type: viewType, active: true });
 			}
 		}
 
 		if (leaf) {
 			workspace.revealLeaf(leaf);
 		}
+	}
+
+	async activateDashboard() {
+		return this.activateView(VIEW_TYPE_DASHBOARD);
 	}
 
 	async activateIngredients() {
-		const { workspace } = this.app;
-
-		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_INGREDIENTS);
-
-		if (leaves.length > 0) {
-			leaf = leaves[0];
-		} else {
-			leaf = workspace.getLeaf("tab");
-			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_INGREDIENTS,
-					active: true,
-				});
-			}
-		}
-
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		return this.activateView(VIEW_TYPE_INGREDIENTS);
 	}
 
 	async activateInventory() {
-		const { workspace } = this.app;
-
-		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_INVENTORY);
-
-		if (leaves.length > 0) {
-			leaf = leaves[0];
-		} else {
-			leaf = workspace.getLeaf("tab");
-			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_INVENTORY,
-					active: true,
-				});
-			}
-		}
-
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		return this.activateView(VIEW_TYPE_INVENTORY);
 	}
 
 	async activateMealPlanner() {
-		const { workspace } = this.app;
-
-		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_MEAL_PLANNER);
-
-		if (leaves.length > 0) {
-			leaf = leaves[0];
-		} else {
-			leaf = workspace.getLeaf("tab");
-			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_MEAL_PLANNER,
-					active: true,
-				});
-			}
-		}
-
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		return this.activateView(VIEW_TYPE_MEAL_PLANNER);
 	}
 
 	async activateMealTemplates() {
-		const { workspace } = this.app;
-
-		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_MEAL_TEMPLATES);
-
-		if (leaves.length > 0) {
-			leaf = leaves[0];
-		} else {
-			leaf = workspace.getLeaf("tab");
-			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_MEAL_TEMPLATES,
-					active: true,
-				});
-			}
-		}
-
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		return this.activateView(VIEW_TYPE_MEAL_TEMPLATES);
 	}
 
 	async activateTargetPhases() {
-		const { workspace } = this.app;
-
-		let leaf: WorkspaceLeaf | null = null;
-		const leaves = workspace.getLeavesOfType(VIEW_TYPE_TARGET_PHASES);
-
-		if (leaves.length > 0) {
-			leaf = leaves[0];
-		} else {
-			leaf = workspace.getLeaf("tab");
-			if (leaf) {
-				await leaf.setViewState({
-					type: VIEW_TYPE_TARGET_PHASES,
-					active: true,
-				});
-			}
-		}
-
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		return this.activateView(VIEW_TYPE_TARGET_PHASES);
 	}
 
 	onunload() {}

@@ -8,14 +8,20 @@ import { type MacroTargets } from "../settings";
 export class TargetPhasesManager {
 	private container: HTMLElement;
 	private plugin: DietTrackerPlugin;
+	private options: { showPageTitle?: boolean };
 	private widgetEl: HTMLElement | null = null;
 	private phases: TargetPhase[] = [];
 	private fileWatcherRef: any = null;
 	private refreshTimeout: NodeJS.Timeout | null = null;
 
-	constructor(container: HTMLElement, plugin: DietTrackerPlugin) {
+	constructor(
+		container: HTMLElement,
+		plugin: DietTrackerPlugin,
+		options: { showPageTitle?: boolean } = {}
+	) {
 		this.container = container;
 		this.plugin = plugin;
+		this.options = options;
 	}
 
 	async render() {
@@ -91,9 +97,14 @@ export class TargetPhasesManager {
 
 		this.widgetEl = this.container.createEl("div", { cls: "target-phases-manager" });
 
-		const header = this.widgetEl.createEl("div", { cls: "phases-header" });
-		header.createEl("h1", { text: "Target Phases" });
-		
+		const header = this.widgetEl.createEl("div", {
+			cls: `phases-header${this.options.showPageTitle === false ? " phases-header--embedded" : ""}`,
+		});
+
+		if (this.options.showPageTitle !== false) {
+			header.createEl("h1", { text: "Target Phases" });
+		}
+
 		const addBtn = header.createEl("button", { cls: "action-btn primary", text: "+ New Phase" });
 		addBtn.addEventListener("click", () => this.openAddPhaseModal());
 
@@ -228,13 +239,16 @@ export class TargetPhasesManager {
 	private openEditPhaseModal(entries: TargetPhase[]) {
 		const restEntry = entries.find(e => e.dayType === "rest");
 		const trainingEntry = entries.find(e => e.dayType === "training");
+		const defaultPhases = createDefaultTargetPhases();
+		const defaultRest = defaultPhases.find(p => p.dayType === "rest")!.targets;
+		const defaultTraining = defaultPhases.find(p => p.dayType === "training")!.targets;
 
 		const modal = new EditPhaseModal(
 			this.plugin.app,
 			entries[0].phase,
 			entries[0].startDate,
-			restEntry?.targets || this.plugin.settings.restDayTargets,
-			trainingEntry?.targets || this.plugin.settings.trainingDayTargets,
+			restEntry?.targets || defaultRest,
+			trainingEntry?.targets || defaultTraining,
 			async (phaseName, startDate, restTargets, trainingTargets) => {
 				for (const entry of entries) {
 					entry.phase = phaseName;

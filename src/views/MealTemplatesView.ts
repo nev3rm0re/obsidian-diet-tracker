@@ -1,12 +1,14 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type DietTrackerPlugin from "../../main";
-import { MealTemplates } from "../widgets/MealTemplates";
+import { VIEW_TYPE_MEAL_TEMPLATES } from "../diet-tracker-nav";
+import { mountDietTrackerViewShell } from "../ui/diet-view-layout";
+import { TemplateBrowser } from "../widgets/TemplateBrowser";
 
-export const VIEW_TYPE_MEAL_TEMPLATES = "diet-tracker-meal-templates";
+export { VIEW_TYPE_MEAL_TEMPLATES };
 
 export class MealTemplatesView extends ItemView {
 	plugin: DietTrackerPlugin;
-	private mealTemplatesWidget: MealTemplates | null = null;
+	private templateBrowser: TemplateBrowser | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: DietTrackerPlugin) {
 		super(leaf);
@@ -18,7 +20,7 @@ export class MealTemplatesView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Meal Templates";
+		return "Template Browser";
 	}
 
 	getIcon(): string {
@@ -26,17 +28,25 @@ export class MealTemplatesView extends ItemView {
 	}
 
 	async onOpen() {
-		const container = this.containerEl.children[1];
-		container.empty();
-		container.addClass("diet-tracker-meal-templates-view");
+		const { contentEl } = mountDietTrackerViewShell(
+			this.contentEl,
+			this.plugin,
+			VIEW_TYPE_MEAL_TEMPLATES,
+			this.leaf,
+			{
+				viewClass: "diet-tracker-meal-templates-view",
+				title: "Template Browser",
+				fillHeight: true,
+			}
+		);
 
-		this.mealTemplatesWidget = new MealTemplates(container as HTMLElement, this.plugin);
-		await this.mealTemplatesWidget.render();
+		this.templateBrowser = new TemplateBrowser(contentEl, this.plugin, { showPageTitle: false });
+		await this.templateBrowser.render();
 	}
 
 	async onClose() {
-		if (this.mealTemplatesWidget) {
-			this.mealTemplatesWidget.destroy();
+		if (this.templateBrowser) {
+			this.templateBrowser.destroy();
 		}
 	}
 }

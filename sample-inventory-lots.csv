@@ -1,0 +1,14 @@
+id,ingredient_id,label,state,quantity,unit,expiry_date,opened_date,days_after_open,pack_size,notes
+lot-avocados-1,avocado_small,avocados,closed,3,medium,,,,,
+lot-mandarins-1,mandarin_peeled,mandarins,closed,0,unit,,,,,
+lot-lemons-1,lemon,lemons,closed,1,kg,,,,,"bought 2026-05-13"
+lot-eggs-1,egg_whole_large,eggs,closed,11,large,,,,,
+lot-tomato-1,tomato_frito,tomato frito jar,open,300,g,,2026-05-20,5,400,opened — 400g net
+lot-beans-1,heinz_baked_beans,Heinz beans,closed,1,can,,,,,
+lot-pancetta-1,panceta_curada,pancetta pack 1,open,150,g,,2026-05-14,7,200,~200g opened
+lot-pancetta-2,panceta_curada,pancetta pack 2,closed,1,pack,2026-05-21,,,,
+lot-yogurt-1,greek_yogurt_light_hacendado,Greek yogurt ligero 1kg,open,800,g,,2026-05-18,3,1000,Hacendado
+lot-sardines-1,sardines_olive_oil_hacendado,sardines olive oil,closed,1,can,,,,,
+lot-tuna-1,tuna_olive_oil_hacendado_drained,tuna olive oil,closed,5,can,,,,,six-pack
+lot-milk-1,semidesnatada_milk_hacendado,semidesnatada milk,open,800,ml,,2026-05-19,5,1000,Hacendado 1L
+lot-coke-1,dorada_beer,Coca-Cola,closed,0,can,,,,,330ml — not tracked when single

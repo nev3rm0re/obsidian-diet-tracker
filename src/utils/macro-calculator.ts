@@ -1,7 +1,11 @@
 // Macro Calculator - Calculate nutritional values from ingredients database
 
+import { calculatePartAlcoholG } from "./alcohol-calculator";
 import type { Ingredient } from "./ingredients-csv";
-import type { MealPart, Meal, MealSlot, DayPlan } from "./meals-json";
+import type { IngredientServingRow } from "./ingredient-servings-csv";
+import { calculatePartMultiplier } from "./part-unit-control";
+import type { MealPart, MealSlot, DayPlan, SlotEntry } from "./meals-json";
+import { getSlotEntries } from "./meals-json";
 
 export interface Macros {
 	kcal: number;
@@ -9,10 +13,12 @@ export interface Macros {
 	fat: number;
 	carbs: number;
 	fiber: number;
+	/** Grams of pure ethanol (from abv_pct × volume). */
+	alcohol_g: number;
 }
 
 export function emptyMacros(): Macros {
-	return { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0 };
+	return { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, alcohol_g: 0 };
 }
 
 export function addMacros(a: Macros, b: Macros): Macros {
@@ -21,7 +27,19 @@ export function addMacros(a: Macros, b: Macros): Macros {
 		protein: a.protein + b.protein,
 		fat: a.fat + b.fat,
 		carbs: a.carbs + b.carbs,
-		fiber: a.fiber + b.fiber
+		fiber: a.fiber + b.fiber,
+		alcohol_g: a.alcohol_g + b.alcohol_g,
+	};
+}
+
+export function subtractMacros(a: Macros, b: Macros): Macros {
+	return {
+		kcal: a.kcal - b.kcal,
+		protein: a.protein - b.protein,
+		fat: a.fat - b.fat,
+		carbs: a.carbs - b.carbs,
+		fiber: a.fiber - b.fiber,
+		alcohol_g: a.alcohol_g - b.alcohol_g,
 	};
 }
 
@@ -69,63 +87,108 @@ function convertToGrams(value: number, unit: string): number {
 	return value;
 }
 
-export function calculatePartMacros(part: MealPart, ingredientsDB: Ingredient[]): Macros | null {
+export function calculatePartMacros(
+	part: MealPart,
+	ingredientsDB: Ingredient[],
+	servingRows: IngredientServingRow[] = []
+): Macros | null {
 	const ingredient = ingredientsDB.find(i => i.ingredient === part.ingredient);
 	if (!ingredient) return null;
-	
-	const multiplier = calculateMultiplier(part.quantity, part.unit, ingredient.unit);
-	
+
+	const multiplier = calculatePartMultiplier(part, ingredient, servingRows);
+
 	return {
 		kcal: (ingredient.kcal ?? 0) * multiplier,
 		protein: (ingredient.protein_g ?? 0) * multiplier,
 		fat: (ingredient.fat_g ?? 0) * multiplier,
 		carbs: (ingredient.carbs_g ?? 0) * multiplier,
-		fiber: (ingredient.fiber_g ?? 0) * multiplier
+		fiber: (ingredient.fiber_g ?? 0) * multiplier,
+		alcohol_g: calculatePartAlcoholG(part, ingredient, servingRows),
 	};
 }
 
-export function calculateMealMacros(meal: Meal, ingredientsDB: Ingredient[]): Macros {
+export function calculateEntryMacros(
+	entry: SlotEntry,
+	ingredientsDB: Ingredient[],
+	servingRows: IngredientServingRow[] = []
+): Macros {
 	let total = emptyMacros();
-	
-	for (const part of meal.parts) {
-		const partMacros = calculatePartMacros(part, ingredientsDB);
+	for (const part of entry.parts) {
+		if (part.quantity <= 0) continue;
+		const partMacros = calculatePartMacros(part, ingredientsDB, servingRows);
 		if (partMacros) {
 			total = addMacros(total, partMacros);
 		}
 	}
-	
 	return total;
 }
 
-export function calculateSlotMacros(slot: MealSlot, ingredientsDB: Ingredient[], onlyShown: boolean = true): Macros {
+/** @deprecated Use calculateEntryMacros */
+export function calculateMealMacros(
+	meal: { parts: MealPart[]; show?: boolean },
+	ingredientsDB: Ingredient[],
+	servingRows: IngredientServingRow[] = []
+): Macros {
 	let total = emptyMacros();
-	
-	for (const meal of slot.meals) {
-		if (onlyShown && !meal.show) continue;
-		total = addMacros(total, calculateMealMacros(meal, ingredientsDB));
+	for (const part of meal.parts) {
+		const partMacros = calculatePartMacros(part, ingredientsDB, servingRows);
+		if (partMacros) {
+			total = addMacros(total, partMacros);
+		}
 	}
-	
 	return total;
 }
 
-export function calculateDayTotals(plan: DayPlan, ingredientsDB: Ingredient[]): { eaten: Macros; projected: Macros } {
+export function calculateSlotMacros(
+	slot: MealSlot,
+	ingredientsDB: Ingredient[],
+	onlyShown: boolean = true,
+	servingRows: IngredientServingRow[] = []
+): Macros {
+	let total = emptyMacros();
+	for (const entry of getSlotEntries(slot)) {
+		if (onlyShown && !entry.show) continue;
+		total = addMacros(total, calculateEntryMacros(entry, ingredientsDB, servingRows));
+	}
+	return total;
+}
+
+export function calculateDayTotals(
+	plan: DayPlan,
+	ingredientsDB: Ingredient[],
+	servingRows: IngredientServingRow[] = []
+): { eaten: Macros; projected: Macros } {
 	let eaten = emptyMacros();
 	let projected = emptyMacros();
-	
+
 	for (const slot of plan.slots) {
-		const slotMacros = calculateSlotMacros(slot, ingredientsDB, true);
-		
 		if (slot.status === "logged") {
-			eaten = addMacros(eaten, slotMacros);
+			eaten = addMacros(eaten, calculateSlotMacros(slot, ingredientsDB, true, servingRows));
+		} else {
+			projected = addMacros(projected, calculateSlotMacros(slot, ingredientsDB, true, servingRows));
 		}
-		projected = addMacros(projected, slotMacros);
 	}
-	
+
 	return { eaten, projected };
 }
 
 export function formatMacroValue(value: number, decimals: number = 1): string {
 	return value.toFixed(decimals);
+}
+
+export function formatAlcoholG(alcoholG: number, decimals: number = 1): string {
+	if (alcoholG <= 0) return "—";
+	return `${formatMacroValue(alcoholG, decimals)}g`;
+}
+
+/** Consumed (logged) and projected (logged + planned) ethanol in grams; null if none today. */
+export function getDayAlcoholTotals(
+	eaten: Macros,
+	planned: Macros
+): { consumed: number; projected: number } | null {
+	const projected = eaten.alcohol_g + planned.alcohol_g;
+	if (projected <= 0) return null;
+	return { consumed: eaten.alcohol_g, projected };
 }
 
 export function formatMacroRow(macros: Macros): string {

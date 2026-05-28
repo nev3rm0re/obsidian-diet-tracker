@@ -29,7 +29,9 @@ yarn build
 | `MEALS_BASE_PATH` | `Persona/Diet/days` | Relative path to meal plan directory |
 | `TARGETS_PATH` | `Persona/Diet/targets.csv` | Relative path to targets file |
 | `WEIGHTS_PATH` | `Persona/Diet/weights.csv` | Relative path to weights file |
-| `INVENTORY_PATH` | `Persona/Diet/inventory.csv` | Relative path to inventory file |
+| `INVENTORY_PATH` | `Persona/Diet/inventory.csv` | Legacy flat inventory (deprecated) |
+| `INVENTORY_LOTS_PATH` | `Persona/Diet/inventory-lots.csv` | Inventory lots linked to ingredients |
+| `PLUGIN_DATA_PATH` | `{VAULT_PATH}/.obsidian/plugins/obsidian-diet-tracker/data.json` | Plugin settings JSON (daily spine config). Override if your plugin data lives elsewhere. |
 
 ### Claude Desktop
 
@@ -90,27 +92,71 @@ Arguments:
 ```
 
 #### `add_meal_to_slot`
-Add a meal with ingredients to a slot.
+Add a meal entry (grouped ingredients) to a planned slot. Backward-compatible alias for creating a `type: "meal"` entry.
 
 ```
 Arguments:
   date: string (optional)
   slotName: string (required) - Name of the slot
-  mealName: string (required) - Name for the meal
+  mealName: string (required) - Name for the entry
   parts: array (required) - List of ingredients:
     - ingredient: string - Must match ingredients database
     - quantity: number
     - unit: string (optional)
 ```
 
+#### `add_ingredient_to_slot`
+Add a single-ingredient entry (banana, cola, etc.) to a planned slot.
+
+```
+Arguments:
+  date, slotName or slotId
+  ingredient: string (required)
+  quantity: number (required)
+  unit: string (optional)
+  name: string (optional) - Display name
+```
+
+#### `log_entry`
+Log partial or full quantity from a planned entry. Uses the 30-minute merge rule: consumption merges into the most recent log slot within 30 minutes, otherwise creates a new ad-hoc log slot.
+
+```
+Arguments:
+  date, slotId or slotName
+  entryId or entryName
+  partIndex: number (optional) - For meal entries, log one part
+  quantity: number (optional) - Defaults to remaining
+  time: string (optional)
+  updateInventory: boolean (optional, default true)
+```
+
+#### `move_entry`
+Move a planned entry to another planned slot or a new slot.
+
+```
+Arguments:
+  date, fromSlotId/fromSlotName, entryId/entryName
+  toSlotId, toSlotName, or newSlotName
+```
+
+#### `update_slot`
+Rename a slot or change planned/logged time.
+
+```
+Arguments:
+  date, slotId or slotName
+  newName, plannedTime, loggedAt (optional)
+```
+
 #### `log_meal_slot`
-Mark a meal slot as eaten/logged.
+Log all remaining entries in a planned slot at once (shortcut). Same merge and inventory behavior as `log_entry`.
 
 ```
 Arguments:
   date: string (optional)
-  slotName: string (required)
+  slotName or slotId
   time: string (optional) - Defaults to current time
+  updateInventory: boolean (optional, default true)
 ```
 
 #### `set_day_type`
@@ -245,6 +291,29 @@ Arguments:
   date: string (optional)
 ```
 
+#### `get_coach_context`
+Single bootstrap snapshot for diet coaching. Returns active targets, weight trends, diet history (with logged meals per day), today's full plan, daily spine config, and training-day status. Prefer this over calling `get_targets`, `get_day_plan`, and `get_weight_history` separately at session start.
+
+```
+Arguments:
+  date: string (optional) - Anchor date (YYYY-MM-DD). Defaults to today.
+  history_days: number (optional) - Days of diet/weight history (1-14). Defaults to 7.
+```
+
+Response shape (top-level keys):
+
+| Key | Contents |
+|-----|----------|
+| `anchorDate` | Anchor date for the snapshot |
+| `generatedAt` | ISO timestamp |
+| `targets` | Active phase + rest/training target bands |
+| `weight` | Entries in window, latest, delta vs yesterday, 7d/14d averages, missed weigh-ins |
+| `dietHistory` | Per-day summaries: totals, gap to targets, `logged` slots (what was eaten), `planned` slots |
+| `today` | Full day plan (same detail as `get_day_plan`) + `isTrainingDay`, `activeTargets`, `spineStatus` |
+| `spine` | Configured daily spine items + breakfast template name |
+
+Also available as resource `diet://coach-context` (defaults: today, 7 days history).
+
 #### `set_targets`
 Create a new target phase.
 
@@ -285,19 +354,70 @@ Arguments:
   days: number (optional) - Defaults to 30
 ```
 
+### Inventory Lots
+
+#### `get_inventory_lots`
+Get inventory lots with expiry urgency, optionally filtered.
+
+```
+Arguments:
+  ingredient_id: string (optional) - Filter by ingredient
+  expiring_only: boolean (optional) - Use-first lots: dated expiry within 3 days + open/leftover packs
+  in_stock_only: boolean (optional) - Exclude zero-quantity lots (default true)
+```
+
+Returns `{ count, total_in_file, in_stock_count, filter, lots[], hint? }`. Call **without** `expiring_only` for the full pantry list.
+
+#### `add_inventory_lot`
+Add a new inventory lot linked to an ingredient.
+
+```
+Arguments:
+  ingredient_id: string (required)
+  label: string (required)
+  state: "closed" | "open" | "leftover" (optional)
+  quantity: number (optional)
+  unit: string (optional)
+  expiry_date: string (optional) - YYYY-MM-DD
+  opened_date: string (optional) - YYYY-MM-DD
+  days_after_open: number (optional)
+  notes: string (optional)
+```
+
+#### `update_inventory_lot`
+Update an existing lot by ID.
+
+```
+Arguments:
+  id: string (required)
+  (any lot fields to update)
+```
+
+#### `link_lot_to_ingredient`
+Link a lot to an ingredient ID.
+
+```
+Arguments:
+  id: string (required)
+  ingredient_id: string (required)
+```
+
 ## Resources
 
 The server also exposes these read-only resources:
 
 - `diet://ingredients` - Full ingredients database
 - `diet://targets` - All target phases
+- `diet://inventory-lots` - All inventory lots
 - `diet://today` - Today's meal plan
+- `diet://coach-context` - Coach bootstrap snapshot (targets, history, spine)
 
 ## Example Usage
 
 With Claude Desktop or Code, you can now say things like:
 
 - "What's my meal plan for today?"
+- "Give me my coach context" / invoke coach skill (uses `get_coach_context`)
 - "Add a breakfast slot at 8am with 4 eggs and 2 slices of toast"
 - "Log my breakfast"
 - "What are my macro targets?"
@@ -307,6 +427,8 @@ With Claude Desktop or Code, you can now say things like:
 - "Add Greek yogurt to ingredients - 100g has 97 kcal, 9g protein, 5g fat, 3.6g carbs"
 - "Update chicken breast to 165 kcal per 100g"
 - "What ingredients do I have with chicken in the name?"
+- "What's expiring in my inventory?"
+- "Add an open lot of greek_yogurt_light_hacendado, 800g, opened 3 days ago, 3 days shelf life"
 
 ## Development
 

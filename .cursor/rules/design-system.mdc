@@ -1,0 +1,24 @@
+---
+description: Diet Tracker plugin UI design system — names, delete buttons, modals, tables
+alwaysApply: true
+---
+
+# Diet Tracker design system
+
+Full reference: `docs/DESIGN-SYSTEM.md` (read when changing UI).
+
+## Quick rules
+
+1. **Display names, not ids** — Use `getIngredientDisplayName()` for labels. Ids (`snake_case`) are subtitles or read-only hints only.
+
+2. **Delete pattern** — Use `mountDeleteButton()` from `src/ui/diet-actions.ts`. Trash icon (`trash-2` → `trash` on hover), `.diet-btn-icon-danger`, **always** `confirm()` before delete. Never use `×` for delete.
+
+3. **Other icon actions** — Use `mountIconButton()` with Lucide icons via Obsidian `setIcon`.
+
+4. **Tables** — Read-only browse UI; edit via modal. No inline double-click cell editing for database records.
+
+5. **Modals** — Save = `mod-cta`; destructive footer = `mod-warning` + confirm. Edit modals show fixed id, allow editing `display_name`.
+
+6. **Colors** — Destructive: `var(--text-error)`. Use Obsidian theme variables, not hard-coded hex.
+
+When adding UI, check `docs/DESIGN-SYSTEM.md` and match existing ingredients database / template browser patterns.

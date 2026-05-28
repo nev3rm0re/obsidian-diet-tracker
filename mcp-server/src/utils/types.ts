@@ -9,14 +9,30 @@ export interface Ingredient {
 	carbs_g: number | null;
 	fiber_g: number | null;
 	notes: string;
+	skip_use_first: boolean;
+	nutrition_base?: "g" | "ml";
+	nutrition_per?: number;
+	default_serving_id?: string;
+	abv_pct?: number | null;
 }
 
 export interface MealPart {
 	ingredient: string;
 	quantity: number;
 	unit: string;
+	plannedTotal?: number;
 }
 
+export interface SlotEntry {
+	id: string;
+	type: "ingredient" | "meal";
+	name: string;
+	templateId?: string;
+	parts: MealPart[];
+	show: boolean;
+}
+
+/** @deprecated Legacy — migrated to SlotEntry on load */
 export interface Meal {
 	id: string;
 	name: string;
@@ -30,7 +46,8 @@ export interface MealSlot {
 	status: "planned" | "logged";
 	plannedTime?: string;
 	loggedAt?: string;
-	meals: Meal[];
+	entries: SlotEntry[];
+	meals?: Meal[];
 }
 
 export type DayType = "rest" | "training";
@@ -57,6 +74,7 @@ export interface Macros {
 	fat: number;
 	carbs: number;
 	fiber: number;
+	alcohol_g: number;
 }
 
 export interface MacroTarget {

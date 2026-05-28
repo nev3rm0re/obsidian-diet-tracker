@@ -1,11 +1,24 @@
 // Meal Planner Data Types and JSON Utilities
 
+import { migrateDayPlan } from "./meals-migration";
+
 export interface MealPart {
 	ingredient: string;
 	quantity: number;
 	unit: string;
+	plannedTotal?: number;
 }
 
+export interface SlotEntry {
+	id: string;
+	type: "ingredient" | "meal";
+	name: string;
+	templateId?: string;
+	parts: MealPart[];
+	show: boolean;
+}
+
+/** @deprecated Legacy shape — migrated to SlotEntry on load */
 export interface Meal {
 	id: string;
 	name: string;
@@ -19,7 +32,9 @@ export interface MealSlot {
 	status: "planned" | "logged";
 	plannedTime?: string;
 	loggedAt?: string;
-	meals: Meal[];
+	entries: SlotEntry[];
+	/** @deprecated Legacy — removed after migration */
+	meals?: Meal[];
 }
 
 export type DayType = "rest" | "training";
@@ -68,7 +83,70 @@ export function createMealSlot(name: string, plannedTime?: string): MealSlot {
 		name,
 		status: "planned",
 		plannedTime,
-		meals: []
+		entries: []
+	};
+}
+
+export function createMealPart(ingredient: string, quantity: number, unit: string): MealPart {
+	return { ingredient, quantity, unit, plannedTotal: quantity };
+}
+
+export function normalizePart(part: MealPart): MealPart {
+	return {
+		...part,
+		plannedTotal: part.plannedTotal ?? part.quantity
+	};
+}
+
+export function createSlotEntry(
+	type: "ingredient" | "meal",
+	name: string,
+	parts: MealPart[],
+	templateId?: string
+): SlotEntry {
+	return {
+		id: generateId(),
+		type,
+		name,
+		templateId,
+		show: true,
+		parts: parts.map(normalizePart)
+	};
+}
+
+export function entryFromIngredient(
+	ingredientId: string,
+	quantity: number,
+	unit: string,
+	displayName?: string
+): SlotEntry {
+	return createSlotEntry(
+		"ingredient",
+		displayName || ingredientId.replace(/_/g, " "),
+		[createMealPart(ingredientId, quantity, unit)]
+	);
+}
+
+export function entryFromMealName(name: string, parts: MealPart[] = []): SlotEntry {
+	return createSlotEntry("meal", name, parts);
+}
+
+export function entryFromTemplate(template: MealTemplate): SlotEntry {
+	return createSlotEntry(
+		"meal",
+		template.name,
+		template.parts.map(p => ({ ...p })),
+		template.id
+	);
+}
+
+/** @deprecated Use entryFromTemplate */
+export function mealFromTemplate(template: MealTemplate): Meal {
+	return {
+		id: generateId(),
+		name: template.name,
+		show: true,
+		parts: template.parts.map(p => ({ ...p }))
 	};
 }
 
@@ -81,19 +159,24 @@ export function createMeal(name: string, parts: MealPart[] = []): Meal {
 	};
 }
 
-export function createMealPart(ingredient: string, quantity: number, unit: string): MealPart {
-	return { ingredient, quantity, unit };
+export function getSlotEntries(slot: MealSlot): SlotEntry[] {
+	return slot.entries ?? [];
+}
+
+export function entryHasRemaining(entry: SlotEntry): boolean {
+	return entry.parts.some(p => p.quantity > 0);
 }
 
 export function parseDayPlan(content: string): DayPlan | null {
 	try {
 		const data = JSON.parse(content);
 		if (data.date && Array.isArray(data.slots)) {
-			return {
+			return migrateDayPlan({
 				date: data.date,
 				dayType: data.dayType || "rest",
-				slots: data.slots
-			} as DayPlan;
+				slots: data.slots,
+				storedTargets: data.storedTargets
+			});
 		}
 		return null;
 	} catch {
@@ -102,7 +185,14 @@ export function parseDayPlan(content: string): DayPlan | null {
 }
 
 export function formatDayPlan(plan: DayPlan): string {
-	return JSON.stringify(plan, null, 2);
+	const cleaned: DayPlan = {
+		...plan,
+		slots: plan.slots.map(slot => {
+			const { meals, ...rest } = slot as MealSlot & { meals?: Meal[] };
+			return rest;
+		})
+	};
+	return JSON.stringify(cleaned, null, 2);
 }
 
 export function parseMealTemplates(content: string): MealTemplatesData {
@@ -126,14 +216,5 @@ export function createMealTemplate(name: string, parts: MealPart[]): MealTemplat
 		id: generateId(),
 		name,
 		parts: [...parts]
-	};
-}
-
-export function mealFromTemplate(template: MealTemplate): Meal {
-	return {
-		id: generateId(),
-		name: template.name,
-		show: true,
-		parts: template.parts.map(p => ({ ...p }))
 	};
 }

@@ -1,8 +1,10 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type DietTrackerPlugin from "../../main";
+import { VIEW_TYPE_DASHBOARD } from "../diet-tracker-nav";
+import { mountDietTrackerViewShell } from "../ui/diet-view-layout";
 import { WeightTrackerWidget } from "../widgets/WeightTracker";
 
-export const VIEW_TYPE_DASHBOARD = "diet-tracker-dashboard";
+export { VIEW_TYPE_DASHBOARD };
 
 export class DashboardView extends ItemView {
 	plugin: DietTrackerPlugin;
@@ -18,7 +20,7 @@ export class DashboardView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Diet Tracker";
+		return "Weight Tracker";
 	}
 
 	getIcon(): string {
@@ -26,15 +28,15 @@ export class DashboardView extends ItemView {
 	}
 
 	async onOpen() {
-		const container = this.containerEl.children[1];
-		container.empty();
-		container.addClass("diet-tracker-dashboard");
+		const { contentEl } = mountDietTrackerViewShell(
+			this.contentEl,
+			this.plugin,
+			VIEW_TYPE_DASHBOARD,
+			this.leaf,
+			{ viewClass: "diet-tracker-dashboard", title: "Weight Tracker" }
+		);
 
-		const header = container.createEl("div", { cls: "dashboard-header" });
-		header.createEl("h1", { text: "Diet Tracker Dashboard" });
-
-		const widgetsContainer = container.createEl("div", { cls: "widgets-container" });
-
+		const widgetsContainer = contentEl.createEl("div", { cls: "widgets-container" });
 		this.weightWidget = new WeightTrackerWidget(widgetsContainer, this.plugin);
 		await this.weightWidget.render();
 	}

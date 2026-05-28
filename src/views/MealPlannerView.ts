@@ -1,8 +1,10 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type DietTrackerPlugin from "../../main";
+import { VIEW_TYPE_MEAL_PLANNER } from "../diet-tracker-nav";
+import { mountDietTrackerViewShell } from "../ui/diet-view-layout";
 import { MealPlanner } from "../widgets/MealPlanner";
 
-export const VIEW_TYPE_MEAL_PLANNER = "diet-tracker-meal-planner";
+export { VIEW_TYPE_MEAL_PLANNER };
 
 export class MealPlannerView extends ItemView {
 	plugin: DietTrackerPlugin;
@@ -26,11 +28,15 @@ export class MealPlannerView extends ItemView {
 	}
 
 	async onOpen() {
-		const container = this.containerEl.children[1];
-		container.empty();
-		container.addClass("diet-tracker-meal-planner-view");
+		const { contentEl } = mountDietTrackerViewShell(
+			this.contentEl,
+			this.plugin,
+			VIEW_TYPE_MEAL_PLANNER,
+			this.leaf,
+			{ viewClass: "diet-tracker-meal-planner-view" }
+		);
 
-		this.mealPlannerWidget = new MealPlanner(container as HTMLElement, this.plugin);
+		this.mealPlannerWidget = new MealPlanner(contentEl, this.plugin);
 		await this.mealPlannerWidget.render();
 	}
 

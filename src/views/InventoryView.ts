@@ -1,8 +1,10 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type DietTrackerPlugin from "../../main";
+import { VIEW_TYPE_INVENTORY } from "../diet-tracker-nav";
+import { mountDietTrackerViewShell } from "../ui/diet-view-layout";
 import { InventoryDatabase } from "../widgets/InventoryDatabase";
 
-export const VIEW_TYPE_INVENTORY = "diet-tracker-inventory";
+export { VIEW_TYPE_INVENTORY };
 
 export class InventoryView extends ItemView {
 	plugin: DietTrackerPlugin;
@@ -18,7 +20,7 @@ export class InventoryView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Food Inventory";
+		return "Inventory Lots";
 	}
 
 	getIcon(): string {
@@ -26,17 +28,25 @@ export class InventoryView extends ItemView {
 	}
 
 	async onOpen() {
-		const container = this.containerEl.children[1];
-		container.empty();
-		container.addClass("diet-tracker-inventory-view");
+		const { contentEl } = mountDietTrackerViewShell(
+			this.contentEl,
+			this.plugin,
+			VIEW_TYPE_INVENTORY,
+			this.leaf,
+			{
+				viewClass: "diet-tracker-inventory-view",
+				title: "Inventory Lots",
+				fillHeight: true,
+			}
+		);
 
-		const header = container.createEl("div", { cls: "view-header" });
-		header.createEl("h1", { text: "Food Inventory" });
-
-		const content = container.createEl("div", { cls: "view-content" });
-
-		this.inventoryWidget = new InventoryDatabase(content, this.plugin);
+		this.inventoryWidget = new InventoryDatabase(contentEl, this.plugin);
 		await this.inventoryWidget.render();
+
+		const pendingIngredientId = this.plugin.takePendingInventoryAdd();
+		if (pendingIngredientId) {
+			this.inventoryWidget.openAddModalForIngredient(pendingIngredientId);
+		}
 	}
 
 	async onClose() {

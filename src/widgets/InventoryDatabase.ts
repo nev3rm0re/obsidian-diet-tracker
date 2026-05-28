@@ -1,6 +1,23 @@
 import { Modal, Notice } from "obsidian";
 import type DietTrackerPlugin from "../../main";
-import { parseInventoryCSV, formatInventoryCSV, type InventoryItem } from "../utils/inventory-csv";
+import { parseIngredientsCSV, type Ingredient } from "../utils/ingredients-csv";
+import { parseIngredientServingsCSV, type IngredientServingRow } from "../utils/ingredient-servings-csv";
+import { parseInventoryCSV, type InventoryItem } from "../utils/inventory-csv";
+import {
+	getAvailableServings,
+	getDefaultPartUnit,
+} from "../utils/ingredient-serving-resolver";
+import {
+	parseInventoryLotsCSV,
+	formatInventoryLotsCSV,
+	type InventoryLot,
+	type LotState,
+	computeUrgency,
+	generateLotId,
+	formatLotRemaining
+} from "../utils/inventory-lots-csv";
+import { migrateInventoryToLots, type MigrationSuggestion } from "../utils/inventory-migration";
+import { getIngredientDisplayName } from "../utils/ingredient-display";
 
 function formatQuantity(value: number | null): string {
 	if (value === null) return "—";
@@ -8,43 +25,89 @@ function formatQuantity(value: number | null): string {
 	return value.toFixed(1);
 }
 
+function ingredientLabel(ingredients: Ingredient[], ingredientId: string): string {
+	const ing = ingredients.find(i => i.ingredient === ingredientId);
+	return ing ? getIngredientDisplayName(ing) : ingredientId.replace(/_/g, " ");
+}
+
 export class InventoryDatabase {
 	private container: HTMLElement;
 	private plugin: DietTrackerPlugin;
 	private widgetEl: HTMLElement | null = null;
-	private items: InventoryItem[] = [];
+	private lots: InventoryLot[] = [];
+	private ingredients: Ingredient[] = [];
+	private ingredientServings: IngredientServingRow[] = [];
 	private tableBody: HTMLElement | null = null;
 	private searchInput: HTMLInputElement | null = null;
-	private filteredItems: InventoryItem[] = [];
+	private filterState: "all" | "expiring" = "all";
+	private filteredLots: InventoryLot[] = [];
 
 	constructor(container: HTMLElement, plugin: DietTrackerPlugin) {
 		this.container = container;
 		this.plugin = plugin;
 	}
 
-	private get inventoryFilePath(): string {
+	private get inventoryLotsFilePath(): string {
+		return this.plugin.settings.inventoryLotsFilePath;
+	}
+
+	private get legacyInventoryFilePath(): string {
 		return this.plugin.settings.inventoryFilePath;
 	}
 
 	async render() {
-		this.widgetEl = this.container.createEl("div", { cls: "inventory-database" });
-		
+		this.widgetEl = this.container.createEl("div", { cls: "inventory-database inventory-lots-database" });
 		await this.loadData();
-		this.filteredItems = [...this.items];
-		
+		this.filteredLots = [...this.lots];
 		this.renderToolbar();
 		this.renderTable();
 	}
 
 	private async loadData() {
+		await Promise.all([this.loadLots(), this.loadIngredients(), this.loadIngredientServings()]);
+	}
+
+	private async loadLots() {
 		try {
-			const file = this.plugin.app.vault.getAbstractFileByPath(this.inventoryFilePath);
-			if (file && "read" in this.plugin.app.vault) {
+			const file = this.plugin.app.vault.getAbstractFileByPath(this.inventoryLotsFilePath);
+			if (file) {
 				const content = await this.plugin.app.vault.cachedRead(file as any);
-				this.items = parseInventoryCSV(content);
+				this.lots = parseInventoryLotsCSV(content);
+			} else {
+				this.lots = [];
 			}
-		} catch (e) {
-			this.items = [];
+		} catch {
+			this.lots = [];
+		}
+	}
+
+	private async loadIngredients() {
+		try {
+			const file = this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.ingredientsFilePath);
+			if (file) {
+				const content = await this.plugin.app.vault.cachedRead(file as any);
+				this.ingredients = parseIngredientsCSV(content);
+			} else {
+				this.ingredients = [];
+			}
+		} catch {
+			this.ingredients = [];
+		}
+	}
+
+	private async loadIngredientServings() {
+		try {
+			const file = this.plugin.app.vault.getAbstractFileByPath(
+				this.plugin.settings.ingredientServingsFilePath
+			);
+			if (file) {
+				const content = await this.plugin.app.vault.cachedRead(file as any);
+				this.ingredientServings = parseIngredientServingsCSV(content);
+			} else {
+				this.ingredientServings = [];
+			}
+		} catch {
+			this.ingredientServings = [];
 		}
 	}
 
@@ -57,34 +120,69 @@ export class InventoryDatabase {
 		this.searchInput = searchGroup.createEl("input", {
 			type: "text",
 			cls: "search-input",
-			placeholder: "Search inventory..."
+			placeholder: "Search lots..."
 		}) as HTMLInputElement;
-		
-		this.searchInput.addEventListener("input", () => {
-			this.filterItems();
+		this.searchInput.addEventListener("input", () => this.filterLots());
+
+		const filterGroup = toolbar.createEl("div", { cls: "filter-group" });
+		const allBtn = filterGroup.createEl("button", {
+			cls: `filter-btn${this.filterState === "all" ? " active" : ""}`,
+			text: "All"
+		});
+		allBtn.addEventListener("click", () => {
+			this.filterState = "all";
+			this.updateFilterButtons(filterGroup);
+			this.filterLots();
+		});
+
+		const expiringBtn = filterGroup.createEl("button", {
+			cls: `filter-btn${this.filterState === "expiring" ? " active" : ""}`,
+			text: "Expiring"
+		});
+		expiringBtn.addEventListener("click", () => {
+			this.filterState = "expiring";
+			this.updateFilterButtons(filterGroup);
+			this.filterLots();
 		});
 
 		const actions = toolbar.createEl("div", { cls: "toolbar-actions" });
-		
-		const addBtn = actions.createEl("button", { cls: "add-btn", text: "+ Add Item" });
+
+		const migrateBtn = actions.createEl("button", { cls: "migrate-btn", text: "Migrate legacy" });
+		migrateBtn.setAttribute("title", "Import from flat inventory.csv");
+		migrateBtn.addEventListener("click", () => this.openMigrationModal());
+
+		const addBtn = actions.createEl("button", { cls: "add-btn", text: "+ Add Lot" });
 		addBtn.addEventListener("click", () => this.openAddModal());
 
 		const refreshBtn = actions.createEl("button", { cls: "refresh-btn", text: "↻" });
 		refreshBtn.addEventListener("click", () => this.refresh());
 	}
 
-	private filterItems() {
+	private updateFilterButtons(filterGroup: HTMLElement) {
+		const buttons = filterGroup.querySelectorAll(".filter-btn");
+		buttons.forEach((btn, i) => {
+			const active = (i === 0 && this.filterState === "all") || (i === 1 && this.filterState === "expiring");
+			btn.classList.toggle("active", active);
+		});
+	}
+
+	private filterLots() {
 		const query = this.searchInput?.value.toLowerCase() || "";
-		
-		if (!query) {
-			this.filteredItems = [...this.items];
-		} else {
-			this.filteredItems = this.items.filter(item => 
-				item.item.toLowerCase().includes(query) ||
-				item.notes.toLowerCase().includes(query)
+
+		this.filteredLots = this.lots.filter(lot => {
+			if (this.filterState === "expiring") {
+				const urgency = computeUrgency(lot);
+				if (!["expired", "critical", "soon"].includes(urgency.tier)) return false;
+			}
+
+			if (!query) return true;
+			return (
+				lot.label.toLowerCase().includes(query) ||
+				lot.ingredient_id.toLowerCase().includes(query) ||
+				lot.notes.toLowerCase().includes(query)
 			);
-		}
-		
+		});
+
 		this.renderTableBody();
 	}
 
@@ -92,25 +190,12 @@ export class InventoryDatabase {
 		if (!this.widgetEl) return;
 
 		const tableWrapper = this.widgetEl.createEl("div", { cls: "inventory-table-wrapper" });
-		const table = tableWrapper.createEl("table", { cls: "inventory-table" });
+		const table = tableWrapper.createEl("table", { cls: "inventory-table inventory-lots-table" });
 
 		const thead = table.createEl("thead");
 		const headerRow = thead.createEl("tr");
-		
-		const columns = [
-			{ key: "item", label: "Item", width: "auto" },
-			{ key: "quantity", label: "Qty", width: "80px" },
-			{ key: "unit", label: "Unit", width: "100px" },
-			{ key: "notes", label: "Notes", width: "250px" },
-			{ key: "actions", label: "", width: "100px" }
-		];
-
-		columns.forEach(col => {
-			const th = headerRow.createEl("th", { text: col.label });
-			if (col.width !== "auto") {
-				th.style.width = col.width;
-				th.style.minWidth = col.width;
-			}
+		["Label", "Ingredient", "State", "Qty", "Use by", "Status", ""].forEach(label => {
+			headerRow.createEl("th", { text: label });
 		});
 
 		this.tableBody = table.createEl("tbody");
@@ -121,205 +206,157 @@ export class InventoryDatabase {
 		if (!this.tableBody) return;
 		this.tableBody.empty();
 
-		if (this.filteredItems.length === 0) {
+		if (this.filteredLots.length === 0) {
 			const emptyRow = this.tableBody.createEl("tr", { cls: "empty-row" });
 			const emptyCell = emptyRow.createEl("td");
-			emptyCell.setAttribute("colspan", "5");
-			emptyCell.textContent = this.searchInput?.value 
-				? "No items match your search" 
-				: "No items in inventory. Click '+ Add Item' to get started.";
+			emptyCell.setAttribute("colspan", "7");
+			emptyCell.textContent = this.lots.length === 0
+				? "No inventory lots. Add a lot or migrate from legacy inventory.csv."
+				: "No lots match your filter.";
 			return;
 		}
 
-		this.filteredItems.forEach((item) => {
-			const row = this.createItemRow(item);
-			this.tableBody?.appendChild(row);
+		this.filteredLots.forEach(lot => {
+			this.tableBody?.appendChild(this.createLotRow(lot));
 		});
 	}
 
-	private createItemRow(item: InventoryItem): HTMLTableRowElement {
+	private createLotRow(lot: InventoryLot): HTMLTableRowElement {
 		const row = document.createElement("tr");
-		row.className = "inventory-row";
+		row.className = "inventory-row inventory-lot-row";
 
-		const createEditableCell = (
-			value: string | number | null, 
-			field: keyof InventoryItem,
-			type: "text" | "number" = "text"
-		) => {
-			const isNumeric = type === "number";
-			const td = row.createEl("td", { cls: `editable-cell${isNumeric ? " numeric-cell" : ""}` });
-			const display = td.createEl("span", { cls: "cell-display" });
-			display.textContent = isNumeric ? formatQuantity(value as number | null) : (value === null || value === "" ? "—" : String(value));
-			
-			const input = td.createEl("input", { 
-				cls: "cell-input hidden",
-				type: type
-			}) as HTMLInputElement;
-			if (isNumeric) {
-				input.step = "0.1";
-			}
-			input.value = value === null ? "" : String(value);
+		const labelCell = row.createEl("td", { cls: "lot-label-cell", text: lot.label });
 
-			display.addEventListener("dblclick", () => {
-				display.addClass("hidden");
-				input.removeClass("hidden");
-				input.focus();
-				input.select();
-			});
-
-			input.addEventListener("blur", async () => {
-				await this.updateField(item, field, input.value, type);
-				display.textContent = isNumeric 
-					? formatQuantity(input.value ? parseFloat(input.value) : null)
-					: (input.value || "—");
-				input.addClass("hidden");
-				display.removeClass("hidden");
-			});
-
-			input.addEventListener("keydown", (e) => {
-				if (e.key === "Enter") {
-					input.blur();
-				} else if (e.key === "Escape") {
-					input.value = value === null ? "" : String(value);
-					input.addClass("hidden");
-					display.removeClass("hidden");
-				}
-			});
-
-			return td;
-		};
-
-		createEditableCell(item.item, "item", "text");
-		createEditableCell(item.quantity, "quantity", "number");
-		createEditableCell(item.unit, "unit", "text");
-
-		const notesCell = row.createEl("td", { cls: "notes-cell" });
-		const notesContent = notesCell.createEl("div", { cls: "notes-content" });
-		
-		if (item.notes) {
-			const truncated = item.notes.length > 40 
-				? item.notes.substring(0, 40) + "..." 
-				: item.notes;
-			notesContent.textContent = truncated;
-			
-			if (item.notes.length > 40) {
-				notesContent.addClass("has-more");
-				notesContent.setAttribute("title", item.notes);
-			}
-			
-			notesContent.addEventListener("click", () => {
-				this.openNotesModal(item);
+		const ingCell = row.createEl("td", { cls: "ingredient-link-cell" });
+		if (lot.ingredient_id) {
+			ingCell.createEl("span", {
+				cls: "ingredient-link",
+				text: ingredientLabel(this.ingredients, lot.ingredient_id)
 			});
 		} else {
-			notesContent.textContent = "—";
-			notesContent.addClass("empty-notes");
-			notesContent.addEventListener("click", () => {
-				this.openNotesModal(item);
-			});
+			ingCell.createEl("span", { cls: "unlinked-badge", text: "Unlinked" });
 		}
 
-		const actionsCell = row.createEl("td", { cls: "actions-cell" });
-		
-		const quickAddBtn = actionsCell.createEl("button", { cls: "quick-adjust-btn", text: "+" });
-		quickAddBtn.setAttribute("title", "Add 1");
-		quickAddBtn.addEventListener("click", async () => {
-			await this.adjustQuantity(item, 1);
+		row.createEl("td", { cls: "state-cell", text: lot.state });
+		row.createEl("td", { cls: "numeric-cell", text: formatLotRemaining(lot) });
+
+		const urgency = computeUrgency(lot);
+		const useByCell = row.createEl("td", { cls: "use-by-cell" });
+		useByCell.textContent = urgency.useBy || "—";
+
+		const statusCell = row.createEl("td", { cls: "urgency-cell" });
+		const badge = statusCell.createEl("span", {
+			cls: `urgency-badge urgency-${urgency.tier}`,
+			text: this.urgencyLabel(urgency.tier, urgency.daysLeft)
 		});
 
-		const quickSubBtn = actionsCell.createEl("button", { cls: "quick-adjust-btn", text: "−" });
-		quickSubBtn.setAttribute("title", "Subtract 1");
-		quickSubBtn.addEventListener("click", async () => {
-			await this.adjustQuantity(item, -1);
-		});
+		const actionsCell = row.createEl("td", { cls: "actions-cell" });
+
+		const editBtn = actionsCell.createEl("button", { cls: "edit-lot-btn", text: "Edit" });
+		editBtn.addEventListener("click", () => this.openEditModal(lot));
 
 		const deleteBtn = actionsCell.createEl("button", { cls: "delete-row-btn", text: "×" });
-		deleteBtn.setAttribute("title", "Delete item");
 		deleteBtn.addEventListener("click", async () => {
-			if (confirm(`Delete "${item.item}"?`)) {
-				await this.deleteItem(item);
-				new Notice(`Deleted ${item.item}`);
+			if (confirm(`Delete lot "${lot.label}"?`)) {
+				await this.deleteLot(lot);
+				new Notice(`Deleted ${lot.label}`);
 			}
 		});
+
+		if (!lot.ingredient_id) {
+			row.addClass("unlinked-lot");
+		}
 
 		return row;
 	}
 
-	private async adjustQuantity(item: InventoryItem, delta: number) {
-		const index = this.items.findIndex(i => i.item === item.item);
-		if (index === -1) return;
-
-		const currentQty = this.items[index].quantity ?? 0;
-		this.items[index].quantity = Math.max(0, currentQty + delta);
-
-		await this.saveItems();
-		this.filterItems();
-	}
-
-	private async updateField(
-		item: InventoryItem, 
-		field: keyof InventoryItem, 
-		value: string,
-		type: "text" | "number"
-	) {
-		const index = this.items.findIndex(i => i.item === item.item);
-		if (index === -1) return;
-
-		if (type === "number") {
-			(this.items[index] as any)[field] = value ? parseFloat(value) : null;
-		} else {
-			(this.items[index] as any)[field] = value;
+	private urgencyLabel(tier: string, daysLeft: number | null): string {
+		switch (tier) {
+			case "expired": return "Expired";
+			case "critical": return daysLeft === 0 ? "Today" : `${daysLeft}d`;
+			case "soon": return `${daysLeft}d`;
+			case "ok": return "OK";
+			default: return "—";
 		}
-
-		await this.saveItems();
 	}
 
-	private openNotesModal(item: InventoryItem) {
-		const modal = new InventoryNotesModal(this.plugin.app, item, async (newNotes) => {
-			const index = this.items.findIndex(i => i.item === item.item);
-			if (index !== -1) {
-				this.items[index].notes = newNotes;
-				await this.saveItems();
-				this.filterItems();
-				new Notice("Notes updated");
+	private openAddModal(preselectedIngredientId?: string) {
+		const modal = new LotModal(
+			this.plugin.app,
+			this.ingredients,
+			this.ingredientServings,
+			null,
+			preselectedIngredientId,
+			async (lot) => {
+				this.lots.push(lot);
+				await this.saveLots();
+				this.filterLots();
+				new Notice(`Added lot: ${lot.label}`);
+			}
+		);
+		modal.open();
+	}
+
+	openAddModalForIngredient(ingredientId: string) {
+		this.openAddModal(ingredientId);
+	}
+
+	private openEditModal(lot: InventoryLot) {
+		const modal = new LotModal(
+			this.plugin.app,
+			this.ingredients,
+			this.ingredientServings,
+			lot,
+			undefined,
+			async (updated) => {
+			const index = this.lots.findIndex(l => l.id === lot.id);
+			if (index >= 0) {
+				this.lots[index] = updated;
+				await this.saveLots();
+				this.filterLots();
+				new Notice(`Updated ${updated.label}`);
 			}
 		});
 		modal.open();
 	}
 
-	private openAddModal() {
-		const modal = new AddInventoryItemModal(this.plugin.app, async (newItem) => {
-			this.items.push(newItem);
-			this.items.sort((a, b) => a.item.localeCompare(b.item));
-			await this.saveItems();
-			this.filterItems();
-			new Notice(`Added ${newItem.item}`);
-		});
+	private async deleteLot(lot: InventoryLot) {
+		this.lots = this.lots.filter(l => l.id !== lot.id);
+		await this.saveLots();
+		this.filterLots();
+	}
+
+	private openMigrationModal() {
+		const modal = new MigrationModal(
+			this.plugin.app,
+			this.plugin,
+			this.ingredients,
+			async (newLots) => {
+				this.lots.push(...newLots);
+				await this.saveLots();
+				this.filterLots();
+				new Notice(`Migrated ${newLots.length} lots`);
+			}
+		);
 		modal.open();
 	}
 
-	private async deleteItem(item: InventoryItem) {
-		this.items = this.items.filter(i => i.item !== item.item);
-		await this.saveItems();
-		this.filterItems();
-	}
-
-	private async saveItems() {
-		const csvContent = formatInventoryCSV(this.items);
-		const file = this.plugin.app.vault.getAbstractFileByPath(this.inventoryFilePath);
+	private async saveLots() {
+		const csvContent = formatInventoryLotsCSV(this.lots);
+		const file = this.plugin.app.vault.getAbstractFileByPath(this.inventoryLotsFilePath);
 		if (file) {
 			await this.plugin.app.vault.modify(file as any, csvContent);
 		} else {
-			await this.ensureDirectoryExists(this.inventoryFilePath);
-			await this.plugin.app.vault.create(this.inventoryFilePath, csvContent);
+			await this.ensureDirectoryExists(this.inventoryLotsFilePath);
+			await this.plugin.app.vault.create(this.inventoryLotsFilePath, csvContent);
 		}
 	}
 
 	private async ensureDirectoryExists(filePath: string) {
 		const parts = filePath.split("/");
 		parts.pop();
-		
 		if (parts.length === 0) return;
-		
+
 		let currentPath = "";
 		for (const part of parts) {
 			currentPath = currentPath ? `${currentPath}/${part}` : part;
@@ -332,8 +369,8 @@ export class InventoryDatabase {
 
 	async refresh() {
 		await this.loadData();
-		this.filterItems();
-		new Notice("Inventory refreshed");
+		this.filterLots();
+		new Notice("Inventory lots refreshed");
 	}
 
 	destroy() {
@@ -343,138 +380,198 @@ export class InventoryDatabase {
 	}
 }
 
-class InventoryNotesModal extends Modal {
-	private item: InventoryItem;
-	private onSave: (notes: string) => Promise<void>;
-	private isEditMode: boolean = false;
+class LotModal extends Modal {
+	private ingredients: Ingredient[];
+	private ingredientServings: IngredientServingRow[];
+	private lot: InventoryLot | null;
+	private preselectedIngredientId?: string;
+	private onSave: (lot: InventoryLot) => Promise<void>;
 
-	constructor(app: any, item: InventoryItem, onSave: (notes: string) => Promise<void>) {
+	constructor(
+		app: any,
+		ingredients: Ingredient[],
+		ingredientServings: IngredientServingRow[],
+		lot: InventoryLot | null,
+		preselectedIngredientId: string | undefined,
+		onSave: (lot: InventoryLot) => Promise<void>
+	) {
 		super(app);
-		this.item = item;
+		this.ingredients = ingredients;
+		this.ingredientServings = ingredientServings;
+		this.lot = lot;
+		this.preselectedIngredientId = preselectedIngredientId;
 		this.onSave = onSave;
+	}
+
+	private populateUnitSelect(
+		unitSelect: HTMLSelectElement,
+		ingredient: Ingredient | undefined,
+		currentUnit: string
+	): string {
+		unitSelect.empty();
+
+		if (!ingredient) {
+			unitSelect.disabled = true;
+			const opt = unitSelect.createEl("option", { value: "", text: "—" });
+			opt.selected = true;
+			return "";
+		}
+
+		unitSelect.disabled = false;
+		const servings = getAvailableServings(ingredient, this.ingredientServings);
+		const preferred = currentUnit.trim() || getDefaultPartUnit(ingredient, this.ingredientServings);
+
+		for (const serving of servings) {
+			const opt = unitSelect.createEl("option", { value: serving.id, text: serving.label });
+			if (serving.id === preferred) {
+				opt.selected = true;
+			}
+		}
+
+		if (preferred && !servings.some(s => s.id === preferred)) {
+			const legacyOpt = unitSelect.createEl("option", { value: preferred, text: preferred });
+			legacyOpt.selected = true;
+		}
+
+		return unitSelect.value || preferred;
 	}
 
 	onOpen() {
 		const { contentEl } = this;
-		contentEl.addClass("inventory-notes-modal");
-		this.renderViewMode();
-	}
+		contentEl.addClass("lot-modal");
 
-	private renderViewMode() {
-		const { contentEl } = this;
-		contentEl.empty();
-		this.isEditMode = false;
+		contentEl.createEl("h2", { text: this.lot ? "Edit Lot" : "Add Lot" });
 
-		contentEl.createEl("h2", { text: this.item.item });
-		
-		const info = contentEl.createEl("div", { cls: "item-info" });
-		info.createEl("span", { text: `${formatQuantity(this.item.quantity)} ${this.item.unit}` });
+		const form = contentEl.createEl("div", { cls: "lot-form" });
 
-		const notesSection = contentEl.createEl("div", { cls: "notes-section" });
-		notesSection.createEl("h3", { text: "Notes" });
-		
-		const notesText = notesSection.createEl("div", { cls: "notes-text" });
-		notesText.textContent = this.item.notes || "No notes yet.";
+		const labelGroup = form.createEl("div", { cls: "input-group" });
+		labelGroup.createEl("label", { text: "Label *" });
+		const labelInput = labelGroup.createEl("input", { type: "text" }) as HTMLInputElement;
+		labelInput.value = this.lot?.label || "";
+		labelInput.placeholder = "e.g., pancetta pack 1";
+		if (!this.lot && this.preselectedIngredientId) {
+			const preselected = this.ingredients.find(i => i.ingredient === this.preselectedIngredientId);
+			if (preselected && !labelInput.value) {
+				labelInput.value = getIngredientDisplayName(preselected);
+			}
+		}
 
-		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-		
-		const editBtn = actions.createEl("button", { cls: "mod-cta", text: "Edit Notes" });
-		editBtn.addEventListener("click", () => this.renderEditMode());
-
-		const closeBtn = actions.createEl("button", { text: "Close" });
-		closeBtn.addEventListener("click", () => this.close());
-	}
-
-	private renderEditMode() {
-		const { contentEl } = this;
-		contentEl.empty();
-		this.isEditMode = true;
-
-		contentEl.createEl("h2", { text: `Edit Notes: ${this.item.item}` });
-
-		const textarea = contentEl.createEl("textarea", { cls: "notes-textarea" }) as HTMLTextAreaElement;
-		textarea.value = this.item.notes;
-		textarea.rows = 6;
-		textarea.placeholder = "Enter notes (e.g., bought 2026-05-14, half used)...";
-
-		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-
-		const saveBtn = actions.createEl("button", { cls: "mod-cta", text: "Save" });
-		saveBtn.addEventListener("click", async () => {
-			await this.onSave(textarea.value);
-			this.item.notes = textarea.value;
-			this.renderViewMode();
+		const ingGroup = form.createEl("div", { cls: "input-group" });
+		ingGroup.createEl("label", { text: "Ingredient *" });
+		const ingSelect = ingGroup.createEl("select", { cls: "ingredient-select" }) as HTMLSelectElement;
+		ingSelect.createEl("option", { value: "", text: "— Select ingredient —" });
+		this.ingredients.forEach(ing => {
+			ingSelect.createEl("option", {
+				value: ing.ingredient,
+				text: `${getIngredientDisplayName(ing)} (${ing.unit})`
+			});
 		});
+		if (this.lot?.ingredient_id) {
+			ingSelect.value = this.lot.ingredient_id;
+		} else if (this.preselectedIngredientId) {
+			ingSelect.value = this.preselectedIngredientId;
+		}
 
-		const cancelBtn = actions.createEl("button", { text: "Cancel" });
-		cancelBtn.addEventListener("click", () => this.renderViewMode());
-	}
+		const row1 = form.createEl("div", { cls: "form-row three-col" });
 
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
-	}
-}
+		const stateGroup = row1.createEl("div", { cls: "input-group" });
+		stateGroup.createEl("label", { text: "State" });
+		const stateSelect = stateGroup.createEl("select") as HTMLSelectElement;
+		(["closed", "open", "leftover"] as LotState[]).forEach(s => {
+			stateSelect.createEl("option", { value: s, text: s });
+		});
+		stateSelect.value = this.lot?.state || "closed";
 
-class AddInventoryItemModal extends Modal {
-	private onSave: (item: InventoryItem) => Promise<void>;
+		const qtyGroup = row1.createEl("div", { cls: "input-group" });
+		qtyGroup.createEl("label", { text: "Remaining qty" });
+		const qtyInput = qtyGroup.createEl("input", { type: "number" }) as HTMLInputElement;
+		qtyInput.step = "0.1";
+		qtyInput.value = this.lot?.quantity != null ? String(this.lot.quantity) : "";
+		qtyInput.placeholder = "e.g., 300";
 
-	constructor(app: any, onSave: (item: InventoryItem) => Promise<void>) {
-		super(app);
-		this.onSave = onSave;
-	}
+		const unitGroup = row1.createEl("div", { cls: "input-group" });
+		unitGroup.createEl("label", { text: "Unit" });
+		const unitSelect = unitGroup.createEl("select", { cls: "part-unit-select" }) as HTMLSelectElement;
+		let selectedUnit = this.lot?.unit || "";
 
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.addClass("add-inventory-modal");
+		const syncUnitsForIngredient = () => {
+			const ingredient = this.ingredients.find(i => i.ingredient === ingSelect.value);
+			selectedUnit = this.populateUnitSelect(unitSelect, ingredient, selectedUnit);
+		};
 
-		contentEl.createEl("h2", { text: "Add Inventory Item" });
-
-		const form = contentEl.createEl("div", { cls: "add-inventory-form" });
-
-		const row1 = form.createEl("div", { cls: "form-row" });
-		
-		const nameGroup = row1.createEl("div", { cls: "input-group" });
-		nameGroup.createEl("label", { text: "Item Name *" });
-		const nameInput = nameGroup.createEl("input", { type: "text" }) as HTMLInputElement;
-		nameInput.placeholder = "e.g., avocados";
+		syncUnitsForIngredient();
+		ingSelect.addEventListener("change", () => {
+			selectedUnit = "";
+			syncUnitsForIngredient();
+		});
+		unitSelect.addEventListener("change", () => {
+			selectedUnit = unitSelect.value;
+		});
 
 		const row2 = form.createEl("div", { cls: "form-row three-col" });
 
-		const qtyGroup = row2.createEl("div", { cls: "input-group" });
-		qtyGroup.createEl("label", { text: "Quantity" });
-		const qtyInput = qtyGroup.createEl("input", { type: "number" }) as HTMLInputElement;
-		qtyInput.step = "0.1";
-		qtyInput.placeholder = "3";
+		const packSizeGroup = row2.createEl("div", { cls: "input-group" });
+		packSizeGroup.createEl("label", { text: "Pack size (when opened)" });
+		const packSizeInput = packSizeGroup.createEl("input", { type: "number" }) as HTMLInputElement;
+		packSizeInput.step = "0.1";
+		packSizeInput.value = this.lot?.pack_size != null ? String(this.lot.pack_size) : "";
+		packSizeInput.placeholder = "e.g., 400";
 
-		const unitGroup = row2.createEl("div", { cls: "input-group" });
-		unitGroup.createEl("label", { text: "Unit" });
-		const unitInput = unitGroup.createEl("input", { type: "text" }) as HTMLInputElement;
-		unitInput.placeholder = "e.g., medium, kg, pack";
+		const expiryGroup = row2.createEl("div", { cls: "input-group" });
+		expiryGroup.createEl("label", { text: "Expiry date" });
+		const expiryInput = expiryGroup.createEl("input", { type: "date" }) as HTMLInputElement;
+		expiryInput.value = this.lot?.expiry_date || "";
+
+		const openedGroup = row2.createEl("div", { cls: "input-group" });
+		openedGroup.createEl("label", { text: "Opened date" });
+		const openedInput = openedGroup.createEl("input", { type: "date" }) as HTMLInputElement;
+		openedInput.value = this.lot?.opened_date || "";
+
+		const daysGroup = row2.createEl("div", { cls: "input-group" });
+		daysGroup.createEl("label", { text: "Days after open" });
+		const daysInput = daysGroup.createEl("input", { type: "number" }) as HTMLInputElement;
+		daysInput.value = this.lot?.days_after_open != null ? String(this.lot.days_after_open) : "";
 
 		const notesGroup = form.createEl("div", { cls: "input-group full-width" });
 		notesGroup.createEl("label", { text: "Notes" });
 		const notesInput = notesGroup.createEl("textarea") as HTMLTextAreaElement;
+		notesInput.value = this.lot?.notes || "";
 		notesInput.rows = 2;
-		notesInput.placeholder = "e.g., bought 2026-05-14, opened";
+
+		const skipGroup = form.createEl("div", { cls: "input-group full-width" });
+		const skipLabel = skipGroup.createEl("label", { cls: "checkbox-label" });
+		const skipCheckbox = skipLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+		skipCheckbox.checked = this.lot?.skip_use_first ?? false;
+		skipLabel.createSpan({ text: " Exclude from Use First (long shelf life / not urgent)" });
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-
-		const saveBtn = actions.createEl("button", { cls: "mod-cta", text: "Add Item" });
+		const saveBtn = actions.createEl("button", { cls: "mod-cta", text: "Save" });
 		saveBtn.addEventListener("click", async () => {
-			if (!nameInput.value.trim()) {
-				new Notice("Item name is required");
+			if (!labelInput.value.trim()) {
+				new Notice("Label is required");
+				return;
+			}
+			if (!ingSelect.value) {
+				new Notice("Ingredient link is required");
 				return;
 			}
 
-			const newItem: InventoryItem = {
-				item: nameInput.value.trim(),
+			const lot: InventoryLot = {
+				id: this.lot?.id || generateLotId(),
+				ingredient_id: ingSelect.value,
+				label: labelInput.value.trim(),
+				state: stateSelect.value as LotState,
 				quantity: qtyInput.value ? parseFloat(qtyInput.value) : null,
-				unit: unitInput.value.trim(),
+				unit: unitSelect.value.trim(),
+				expiry_date: expiryInput.value,
+				opened_date: openedInput.value,
+				days_after_open: daysInput.value ? parseInt(daysInput.value, 10) : null,
+				pack_size: packSizeInput.value ? parseFloat(packSizeInput.value) : null,
+				skip_use_first: skipCheckbox.checked,
 				notes: notesInput.value
 			};
 
-			await this.onSave(newItem);
+			await this.onSave(lot);
 			this.close();
 		});
 
@@ -483,7 +580,101 @@ class AddInventoryItemModal extends Modal {
 	}
 
 	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+class MigrationModal extends Modal {
+	private plugin: DietTrackerPlugin;
+	private ingredients: Ingredient[];
+	private onSave: (lots: InventoryLot[]) => Promise<void>;
+	private suggestions: MigrationSuggestion[] = [];
+
+	constructor(
+		app: any,
+		plugin: DietTrackerPlugin,
+		ingredients: Ingredient[],
+		onSave: (lots: InventoryLot[]) => Promise<void>
+	) {
+		super(app);
+		this.plugin = plugin;
+		this.ingredients = ingredients;
+		this.onSave = onSave;
+	}
+
+	async onOpen() {
 		const { contentEl } = this;
-		contentEl.empty();
+		contentEl.addClass("migration-modal");
+
+		contentEl.createEl("h2", { text: "Migrate Legacy Inventory" });
+
+		try {
+			const file = this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.inventoryFilePath);
+			if (!file) {
+				contentEl.createEl("p", { text: "No legacy inventory.csv found." });
+				return;
+			}
+
+			const content = await this.plugin.app.vault.cachedRead(file as any);
+			const items = parseInventoryCSV(content);
+			this.suggestions = migrateInventoryToLots(items, this.ingredients);
+
+			contentEl.createEl("p", {
+				text: `Found ${items.length} legacy items. Review suggested ingredient links below.`
+			});
+
+			const list = contentEl.createEl("div", { cls: "migration-list" });
+
+			this.suggestions.forEach((suggestion, index) => {
+				const row = list.createEl("div", { cls: "migration-row" });
+
+				row.createEl("span", { cls: "migration-label", text: suggestion.legacyItem.item });
+
+				const select = row.createEl("select", { cls: "migration-ingredient-select" }) as HTMLSelectElement;
+				select.createEl("option", { value: "", text: "— No link —" });
+				this.ingredients.forEach(ing => {
+					select.createEl("option", {
+						value: ing.ingredient,
+						text: getIngredientDisplayName(ing)
+					});
+				});
+				if (suggestion.suggestedIngredientId) {
+					select.value = suggestion.suggestedIngredientId;
+				}
+
+				select.dataset.index = String(index);
+
+				const scoreSpan = row.createEl("span", { cls: "migration-score" });
+				scoreSpan.textContent = suggestion.score > 0 ? `score: ${suggestion.score}` : "";
+			});
+
+			const actions = contentEl.createEl("div", { cls: "modal-actions" });
+			const migrateBtn = actions.createEl("button", { cls: "mod-cta", text: "Import as lots" });
+			migrateBtn.addEventListener("click", async () => {
+				const selects = list.querySelectorAll(".migration-ingredient-select") as NodeListOf<HTMLSelectElement>;
+				const lots: InventoryLot[] = [];
+
+				selects.forEach(select => {
+					const index = parseInt(select.dataset.index || "0", 10);
+					const suggestion = this.suggestions[index];
+					const lot = { ...suggestion.lot };
+					lot.ingredient_id = select.value;
+					lots.push(lot);
+				});
+
+				await this.onSave(lots);
+				this.close();
+			});
+
+			const cancelBtn = actions.createEl("button", { text: "Cancel" });
+			cancelBtn.addEventListener("click", () => this.close());
+
+		} catch {
+			contentEl.createEl("p", { text: "Failed to read legacy inventory." });
+		}
+	}
+
+	onClose() {
+		this.contentEl.empty();
 	}
 }

@@ -1,5 +1,8 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type DietTrackerPlugin from "../main";
+import type { DailySpineConfig } from "./utils/daily-spine";
+
+export type { DailySpineConfig, SpineItem, SpineContent, SpineTimeRule } from "./utils/daily-spine";
 
 export interface DefaultSlot {
 	name: string;
@@ -19,22 +22,68 @@ export interface MacroTargets {
 	fiber: MacroTarget;
 }
 
+/** Used when no target phase matches the date (no settings fallback). */
+export const NO_MACRO_TARGETS: MacroTargets = {
+	kcal: { min: 0, max: null },
+	protein: { min: 0, max: null },
+	fat: { min: 0, max: null },
+	carbs: { min: 0, max: null },
+	fiber: { min: 0, max: null },
+};
+
 export interface DietTrackerSettings {
 	weightsFilePath: string;
 	ingredientsFilePath: string;
+	ingredientServingsFilePath: string;
 	inventoryFilePath: string;
+	inventoryLotsFilePath: string;
 	mealsBasePath: string;
 	mealTemplatesPath: string;
 	targetsFilePath: string;
 	defaultSlots: DefaultSlot[];
-	restDayTargets: MacroTargets;
-	trainingDayTargets: MacroTargets;
+	dailySpine: DailySpineConfig;
 }
+
+export const DEFAULT_DAILY_SPINE: DailySpineConfig = {
+	items: [
+		{
+			slotName: "Morning shake",
+			time: { type: "offset_minutes", minutes: 30 },
+			content: {
+				type: "meal",
+				name: "Whey shake",
+				parts: [
+					{ ingredient: "whey", quantity: 1, unit: "scoop" },
+					{ ingredient: "semidesnatada_milk_hacendado", quantity: 200, unit: "ml" }
+				]
+			}
+		},
+		{
+			slotName: "Breakfast",
+			time: { type: "hours_after_previous", hours: 3 },
+			content: { type: "template", name: "breakfast" }
+		},
+		{
+			slotName: "Evening shake",
+			time: { type: "fixed", time: "22:00" },
+			content: {
+				type: "meal",
+				name: "Casein shake",
+				parts: [
+					{ ingredient: "casein", quantity: 1, unit: "scoop" },
+					{ ingredient: "semidesnatada_milk_hacendado", quantity: 200, unit: "ml" }
+				]
+			}
+		}
+	]
+};
 
 export const DEFAULT_SETTINGS: DietTrackerSettings = {
 	weightsFilePath: "Persona/Diet/weights.csv",
 	ingredientsFilePath: "Persona/Diet/ingredients.csv",
+	ingredientServingsFilePath: "Persona/Diet/ingredient-servings.csv",
 	inventoryFilePath: "Persona/Diet/inventory.csv",
+	inventoryLotsFilePath: "Persona/Diet/inventory-lots.csv",
 	mealsBasePath: "Persona/Diet/days",
 	mealTemplatesPath: "Persona/Diet/meal-templates.json",
 	targetsFilePath: "Persona/Diet/targets.csv",
@@ -45,20 +94,7 @@ export const DEFAULT_SETTINGS: DietTrackerSettings = {
 		{ name: "Snack", suggestedTime: "~16:00" },
 		{ name: "Dinner", suggestedTime: "~19:00" },
 	],
-	restDayTargets: {
-		kcal: { min: 3300, max: 3300 },
-		protein: { min: 180, max: 220 },
-		fat: { min: 75, max: 95 },
-		carbs: { min: 410, max: null },
-		fiber: { min: 35, max: 45 },
-	},
-	trainingDayTargets: {
-		kcal: { min: 3800, max: 3800 },
-		protein: { min: 180, max: 220 },
-		fat: { min: 75, max: 95 },
-		carbs: { min: 540, max: null },
-		fiber: { min: 35, max: 45 },
-	},
+	dailySpine: DEFAULT_DAILY_SPINE,
 };
 
 export class DietTrackerSettingTab extends PluginSettingTab {
@@ -102,8 +138,34 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Inventory file path")
-			.setDesc("Path to the CSV file storing food inventory (relative to vault root)")
+			.setName("Ingredient servings file path")
+			.setDesc("Per-ingredient log units (pouch, can, glass). Global g/ml are shared — not stored here.")
+			.addText((text) =>
+				text
+					.setPlaceholder("Persona/Diet/ingredient-servings.csv")
+					.setValue(this.plugin.settings.ingredientServingsFilePath)
+					.onChange(async (value) => {
+						this.plugin.settings.ingredientServingsFilePath = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Inventory lots file path")
+			.setDesc("Path to the CSV file storing inventory lots (linked to ingredients)")
+			.addText((text) =>
+				text
+					.setPlaceholder("Persona/Diet/inventory-lots.csv")
+					.setValue(this.plugin.settings.inventoryLotsFilePath)
+					.onChange(async (value) => {
+						this.plugin.settings.inventoryLotsFilePath = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Legacy inventory file path")
+			.setDesc("Old flat inventory CSV (used for migration only)")
 			.addText((text) =>
 				text
 					.setPlaceholder("Persona/Diet/inventory.csv")
@@ -160,6 +222,19 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName("Spine breakfast template")
+			.setDesc("Template name inserted for the Breakfast spine slot (case-insensitive match)")
+			.addText((text) =>
+				text
+					.setPlaceholder("breakfast")
+					.setValue(this.getSpineBreakfastTemplateName())
+					.onChange(async (value) => {
+						this.setSpineBreakfastTemplateName(value.trim() || "breakfast");
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
 			.setName("Target phases file")
 			.setDesc("Path to the CSV file storing macro target phases/history")
 			.addText((text) =>
@@ -171,58 +246,27 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
-
-		containerEl.createEl("h3", { text: "Fallback Macro Targets" });
-		containerEl.createEl("p", { 
-			text: "These targets are used when no matching phase is found in the targets file. Manage target phases via the Target Phases view.",
-			cls: "setting-item-description"
-		});
-
-		this.renderTargetsSection(containerEl, "Rest Day (Fallback)", "restDayTargets");
-		this.renderTargetsSection(containerEl, "Training Day (Fallback)", "trainingDayTargets");
 	}
 
-	private renderTargetsSection(
-		containerEl: HTMLElement, 
-		title: string, 
-		key: "restDayTargets" | "trainingDayTargets"
-	) {
-		const section = containerEl.createEl("div", { cls: "targets-section" });
-		section.createEl("h4", { text: title });
+	private getSpineBreakfastTemplateName(): string {
+		const breakfast = this.plugin.settings.dailySpine?.items.find(
+			item => item.slotName.toLowerCase() === "breakfast"
+		);
+		if (breakfast?.content.type === "template") {
+			return breakfast.content.name;
+		}
+		return "breakfast";
+	}
 
-		const targets = this.plugin.settings[key];
-
-		const macros: Array<{ name: string; field: keyof MacroTargets; unit: string }> = [
-			{ name: "Calories", field: "kcal", unit: "kcal" },
-			{ name: "Protein", field: "protein", unit: "g" },
-			{ name: "Fat", field: "fat", unit: "g" },
-			{ name: "Carbs", field: "carbs", unit: "g" },
-			{ name: "Fiber", field: "fiber", unit: "g" },
-		];
-
-		for (const macro of macros) {
-			const target = targets[macro.field];
-			new Setting(section)
-				.setName(macro.name)
-				.setDesc(`${macro.unit} (min-max, leave max empty for no upper limit)`)
-				.addText((text) =>
-					text
-						.setPlaceholder("min")
-						.setValue(String(target.min))
-						.onChange(async (value) => {
-							this.plugin.settings[key][macro.field].min = Number(value) || 0;
-							await this.plugin.saveSettings();
-						})
-				)
-				.addText((text) =>
-					text
-						.setPlaceholder("max (optional)")
-						.setValue(target.max !== null ? String(target.max) : "")
-						.onChange(async (value) => {
-							this.plugin.settings[key][macro.field].max = value ? Number(value) : null;
-							await this.plugin.saveSettings();
-						})
-				);
+	private setSpineBreakfastTemplateName(name: string) {
+		if (!this.plugin.settings.dailySpine?.items.length) {
+			this.plugin.settings.dailySpine = DEFAULT_DAILY_SPINE;
+		}
+		const breakfast = this.plugin.settings.dailySpine.items.find(
+			item => item.slotName.toLowerCase() === "breakfast"
+		);
+		if (breakfast) {
+			breakfast.content = { type: "template", name };
 		}
 	}
 }

@@ -1,7 +1,6 @@
-// CSV and JSON parsers for Diet Tracker MCP
-
-import type { 
-	Ingredient, DayPlan, TargetPhase, WeightEntry, InventoryItem, MacroTargets, DayType 
+import { migrateDayPlan } from "./meals-migration.js";
+import type {
+	Ingredient, DayPlan, TargetPhase, WeightEntry, InventoryItem, MacroTargets, DayType
 } from "./types.js";
 
 function parseCSVLine(line: string): string[] {
@@ -24,6 +23,12 @@ function parseCSVLine(line: string): string[] {
 	return result;
 }
 
+function parseBool(val: string | undefined): boolean {
+	if (!val || !val.trim()) return false;
+	const v = val.trim().toLowerCase();
+	return v === "true" || v === "1" || v === "yes";
+}
+
 // Ingredients CSV
 export function parseIngredientsCSV(content: string): Ingredient[] {
 	const lines = content.split("\n").filter(line => line.trim() && !line.startsWith("#"));
@@ -37,6 +42,19 @@ export function parseIngredientsCSV(content: string): Ingredient[] {
 
 		const [ingredient, unit, kcal, protein_g, fat_g, carbs_g, fiber_g, notes] = values;
 
+		const parseNum = (val: string | undefined): number | null => {
+			if (!val || !val.trim()) return null;
+			const num = parseFloat(val);
+			return isNaN(num) ? null : num;
+		};
+
+		const parseBaseUnit = (val: string | undefined): "g" | "ml" | undefined => {
+			if (!val || !val.trim()) return undefined;
+			const v = val.trim().toLowerCase();
+			if (v === "g" || v === "ml") return v;
+			return undefined;
+		};
+
 		ingredients.push({
 			ingredient,
 			unit,
@@ -45,7 +63,12 @@ export function parseIngredientsCSV(content: string): Ingredient[] {
 			fat_g: fat_g ? parseFloat(fat_g) : null,
 			carbs_g: carbs_g ? parseFloat(carbs_g) : null,
 			fiber_g: fiber_g ? parseFloat(fiber_g) : null,
-			notes: notes || ""
+			notes: notes || "",
+			skip_use_first: values.length >= 9 ? parseBool(values[8]) : false,
+			nutrition_base: values.length >= 10 ? parseBaseUnit(values[9]) : undefined,
+			nutrition_per: values.length >= 11 ? parseNum(values[10]) ?? undefined : undefined,
+			default_serving_id: values.length >= 12 ? values[11]?.trim() || undefined : undefined,
+			abv_pct: values.length >= 13 ? parseNum(values[12]) : undefined,
 		});
 	}
 
@@ -53,7 +76,7 @@ export function parseIngredientsCSV(content: string): Ingredient[] {
 }
 
 export function formatIngredientsCSV(ingredients: Ingredient[]): string {
-	const header = "ingredient,unit,kcal,protein_g,fat_g,carbs_g,fiber_g,notes";
+	const header = "ingredient,unit,kcal,protein_g,fat_g,carbs_g,fiber_g,notes,skip_use_first";
 	const rows = ingredients.map(i => {
 		const notes = (i.notes || "").replace(/"/g, '""');
 		return [
@@ -64,7 +87,8 @@ export function formatIngredientsCSV(ingredients: Ingredient[]): string {
 			i.fat_g ?? "",
 			i.carbs_g ?? "",
 			i.fiber_g ?? "",
-			`"${notes}"`
+			`"${notes}"`,
+			i.skip_use_first ? "true" : ""
 		].join(",");
 	});
 	return [header, ...rows].join("\n");
@@ -75,12 +99,12 @@ export function parseDayPlan(content: string): DayPlan | null {
 	try {
 		const data = JSON.parse(content);
 		if (data.date && Array.isArray(data.slots)) {
-			return {
+			return migrateDayPlan({
 				date: data.date,
 				dayType: data.dayType || "rest",
 				slots: data.slots,
 				storedTargets: data.storedTargets
-			} as DayPlan;
+			});
 		}
 		return null;
 	} catch {
@@ -89,7 +113,14 @@ export function parseDayPlan(content: string): DayPlan | null {
 }
 
 export function formatDayPlan(plan: DayPlan): string {
-	return JSON.stringify(plan, null, 2);
+	const cleaned = {
+		...plan,
+		slots: plan.slots.map(slot => {
+			const { meals, ...rest } = slot as typeof slot & { meals?: unknown };
+			return rest;
+		})
+	};
+	return JSON.stringify(cleaned, null, 2);
 }
 
 // Targets CSV

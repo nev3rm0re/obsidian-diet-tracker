@@ -11,6 +11,7 @@ export class WeightTrackerWidget {
 	private chartContainer: HTMLElement | null = null;
 	private tableContainer: HTMLElement | null = null;
 	private formContainer: HTMLElement | null = null;
+	private chartDays: 7 | 14 = 7;
 
 	constructor(container: HTMLElement, plugin: DietTrackerPlugin) {
 		this.container = container;
@@ -101,8 +102,8 @@ export class WeightTrackerWidget {
 		if (!this.chartContainer) return;
 		this.chartContainer.empty();
 
-		const last10Days = this.getLast10DaysData();
-		if (last10Days.length === 0) {
+		const chartData = this.getLastNDaysData(this.chartDays);
+		if (chartData.length === 0) {
 			this.chartContainer.createEl("div", { 
 				cls: "chart-empty", 
 				text: "No data to display chart" 
@@ -111,9 +112,26 @@ export class WeightTrackerWidget {
 		}
 
 		const chartWrapper = this.chartContainer.createEl("div", { cls: "chart-wrapper" });
-		chartWrapper.createEl("h3", { text: "Last 10 Days" });
 
-		const weights = last10Days.map(d => d.weight);
+		const chartHeader = chartWrapper.createEl("div", { cls: "chart-header" });
+		chartHeader.createEl("h3", { text: `Last ${this.chartDays} Days` });
+
+		const rangeToggle = chartHeader.createEl("div", { cls: "chart-range-toggle" });
+		for (const days of [7, 14] as const) {
+			const btn = rangeToggle.createEl("button", {
+				cls: `chart-range-btn${this.chartDays === days ? " active" : ""}`,
+				text: `${days}d`
+			});
+			btn.addEventListener("click", () => {
+				if (this.chartDays !== days) {
+					this.chartDays = days;
+					this.renderChart();
+					this.renderTable();
+				}
+			});
+		}
+
+		const weights = chartData.map(d => d.weight);
 		const minWeight = Math.floor(Math.min(...weights));
 		const maxWeight = Math.ceil(Math.max(...weights));
 		const range = maxWeight - minWeight || 1;
@@ -151,10 +169,10 @@ export class WeightTrackerWidget {
 		}
 		svg.appendChild(gridGroup);
 
-		const xStep = innerWidth / (last10Days.length - 1 || 1);
-		const points: { x: number; y: number; entry: typeof last10Days[0] }[] = [];
+		const xStep = innerWidth / (chartData.length - 1 || 1);
+		const points: { x: number; y: number; entry: typeof chartData[0] }[] = [];
 
-		last10Days.forEach((entry, i) => {
+		chartData.forEach((entry, i) => {
 			const x = padding.left + i * xStep;
 			const y = padding.top + innerHeight - ((entry.weight - minWeight) / range) * innerHeight;
 			points.push({ x, y, entry });
@@ -168,7 +186,7 @@ export class WeightTrackerWidget {
 			svg.appendChild(linePath);
 		}
 
-		const avgPoints = this.getRollingAveragePoints(last10Days, minWeight, maxWeight, padding, innerWidth, innerHeight);
+		const avgPoints = this.getRollingAveragePoints(chartData, minWeight, maxWeight, padding, innerWidth, innerHeight);
 		if (avgPoints.length > 1) {
 			const avgPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
 			const avgPathD = avgPoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
@@ -198,8 +216,9 @@ export class WeightTrackerWidget {
 			svg.appendChild(circle);
 		});
 
+		const labelInterval = chartData.length <= 7 ? 1 : 2;
 		points.forEach((p, i) => {
-			if (i % 2 === 0 || points.length <= 5) {
+			if (i % labelInterval === 0 || i === points.length - 1) {
 				const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
 				label.setAttribute("x", String(p.x));
 				label.setAttribute("y", String(chartHeight - 8));
@@ -222,8 +241,8 @@ export class WeightTrackerWidget {
 		if (!this.tableContainer) return;
 		this.tableContainer.empty();
 
-		const last10Days = this.getLast10DaysData();
-		if (last10Days.length === 0) return;
+		const chartData = this.getLastNDaysData(this.chartDays);
+		if (chartData.length === 0) return;
 
 		const tableWrapper = this.tableContainer.createEl("div", { cls: "table-wrapper" });
 		
@@ -238,7 +257,7 @@ export class WeightTrackerWidget {
 
 		const tbody = table.createEl("tbody");
 		
-		const reversedData = [...last10Days].reverse();
+		const reversedData = [...chartData].reverse();
 		
 		reversedData.forEach((dayData) => {
 			const entry = this.entries.find(e => e.date === dayData.date);
@@ -302,11 +321,11 @@ export class WeightTrackerWidget {
 		}
 	}
 
-	private getLast10DaysData(): { date: string; weight: number }[] {
+	private getLastNDaysData(days: number): { date: string; weight: number }[] {
 		const today = new Date();
 		const result: { date: string; weight: number }[] = [];
 
-		for (let i = 9; i >= 0; i--) {
+		for (let i = days - 1; i >= 0; i--) {
 			const date = new Date(today);
 			date.setDate(today.getDate() - i);
 			const dateStr = date.toISOString().split("T")[0];
