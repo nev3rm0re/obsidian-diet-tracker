@@ -1,0 +1,342 @@
+{
+  "date": "2026-05-26",
+  "dayType": "training",
+  "slots": [
+    {
+      "id": "1779790367659-vnsw1rxlw",
+      "name": "Night snack",
+      "status": "logged",
+      "plannedTime": "03:30",
+      "loggedAt": "03:30",
+      "entries": [
+        {
+          "id": "1779790392424-ak6fgdo6b",
+          "type": "meal",
+          "name": "Night snack",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "integral_bread",
+              "quantity": 2,
+              "unit": "slice",
+              "plannedTotal": 2
+            },
+            {
+              "ingredient": "banana",
+              "quantity": 1,
+              "unit": "small",
+              "plannedTotal": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779790416940-ws9z3hn3m",
+      "name": "Breakfast",
+      "status": "logged",
+      "plannedTime": "11:30",
+      "loggedAt": "11:35",
+      "entries": [
+        {
+          "id": "1779790458808-t2byc6600",
+          "type": "meal",
+          "name": "Breakfast",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "heinz_baked_beans",
+              "quantity": 1,
+              "unit": "can",
+              "plannedTotal": 1
+            },
+            {
+              "ingredient": "egg_whole_large",
+              "quantity": 4,
+              "unit": "large_egg",
+              "plannedTotal": 4
+            },
+            {
+              "ingredient": "integral_bread",
+              "quantity": 2,
+              "unit": "slice",
+              "plannedTotal": 2
+            },
+            {
+              "ingredient": "panceta_curada",
+              "quantity": 40,
+              "unit": "100g",
+              "plannedTotal": 40
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779790473741-etreh48r4",
+      "name": "After-training",
+      "status": "logged",
+      "plannedTime": "",
+      "loggedAt": "16:45",
+      "entries": [
+        {
+          "id": "1779790501524-u0ddhz485",
+          "type": "meal",
+          "name": "Whey shake",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "whey",
+              "quantity": 1,
+              "unit": "scoop",
+              "plannedTotal": 1
+            },
+            {
+              "ingredient": "semidesnatada_milk_hacendado",
+              "quantity": 300,
+              "unit": "100ml",
+              "plannedTotal": 300
+            }
+          ]
+        },
+        {
+          "id": "1779790512124-jq6sqo9ct",
+          "type": "ingredient",
+          "name": "Bananas",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "banana",
+              "quantity": 2,
+              "unit": "small",
+              "plannedTotal": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779792585947-0f5qqcggc",
+      "name": "Evening shake",
+      "status": "logged",
+      "plannedTime": "21:30",
+      "loggedAt": "22:00",
+      "entries": [
+        {
+          "id": "1779792614846-1s3ngy0zu",
+          "type": "meal",
+          "name": "Casein shake",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "semidesnatada_milk_hacendado",
+              "quantity": 300,
+              "unit": "100ml",
+              "plannedTotal": 300
+            },
+            {
+              "ingredient": "casein",
+              "quantity": 1,
+              "unit": "scoop",
+              "plannedTotal": 1
+            },
+            {
+              "ingredient": "banana",
+              "quantity": 2,
+              "unit": "small",
+              "plannedTotal": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779793448841-45nljerck",
+      "name": "Afternoon snack",
+      "status": "logged",
+      "plannedTime": "15:30",
+      "loggedAt": "17:00",
+      "entries": [
+        {
+          "id": "1779793452024-whuow8ffh",
+          "type": "meal",
+          "name": "Yogurt + berries + honey",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "greek_yogurt_light_hacendado",
+              "quantity": 230,
+              "unit": "100g",
+              "plannedTotal": 230
+            },
+            {
+              "ingredient": "mixed_berries_frozen_hacendado",
+              "quantity": 100,
+              "unit": "100g",
+              "plannedTotal": 100
+            },
+            {
+              "ingredient": "honey",
+              "quantity": 50,
+              "unit": "100g",
+              "plannedTotal": 50
+            }
+          ]
+        },
+        {
+          "id": "1779811661329-e1helexo9",
+          "type": "meal",
+          "name": "Coca-Cola",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "cola_can",
+              "quantity": 1,
+              "unit": "can",
+              "plannedTotal": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779793900851-gcshpq9yw",
+      "name": "Dinner",
+      "status": "logged",
+      "plannedTime": "17:30",
+      "loggedAt": "19:30",
+      "entries": [
+        {
+          "id": "1779816806362-6z5ayk93m",
+          "type": "meal",
+          "name": "McD Quarter Pounder",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "mcdonalds_qp",
+              "quantity": 1,
+              "unit": "burger",
+              "plannedTotal": 1
+            },
+            {
+              "ingredient": "mcdonalds_fries_medium",
+              "quantity": 1,
+              "unit": "portion",
+              "plannedTotal": 1
+            },
+            {
+              "ingredient": "cola_can",
+              "quantity": 1,
+              "unit": "can",
+              "plannedTotal": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779796421672-dygf6cbd0",
+      "name": "After-breakfast",
+      "status": "logged",
+      "plannedTime": "13:00",
+      "loggedAt": "13:01",
+      "entries": [
+        {
+          "id": "1779796447821-abyfs49y1",
+          "type": "meal",
+          "name": "Cacao",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "semidesnatada_milk_hacendado",
+              "quantity": 200,
+              "unit": "100ml",
+              "plannedTotal": 200
+            },
+            {
+              "ingredient": "nesquik_powder",
+              "quantity": 20,
+              "unit": "100g",
+              "plannedTotal": 20
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779825420862-k1xhz92q2",
+      "name": "Beer",
+      "status": "logged",
+      "plannedTime": "",
+      "loggedAt": "21:20",
+      "entries": [
+        {
+          "id": "1779825436243-7b6vumre6",
+          "type": "meal",
+          "name": "Dorada",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "dorada_beer",
+              "quantity": 500,
+              "unit": "100ml",
+              "plannedTotal": 500
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1779834804539-x7fvkdbfz",
+      "name": "Night snack",
+      "status": "logged",
+      "plannedTime": "",
+      "loggedAt": "00:29",
+      "entries": [
+        {
+          "id": "1779834835153-1hkl2bucr",
+          "type": "meal",
+          "name": "Pan fibra",
+          "show": true,
+          "parts": [
+            {
+              "ingredient": "Pan de fibra y sesamo Hacendado",
+              "quantity": 14,
+              "unit": "piece",
+              "plannedTotal": 14
+            },
+            {
+              "ingredient": "apple_juice",
+              "quantity": 3,
+              "unit": "glass",
+              "plannedTotal": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "storedTargets": {
+    "phase": "Recomp",
+    "kcal": {
+      "min": 3800,
+      "max": 3800
+    },
+    "protein": {
+      "min": 170,
+      "max": 200
+    },
+    "fat": {
+      "min": 75,
+      "max": 100
+    },
+    "carbs": {
+      "min": 540,
+      "max": 590
+    },
+    "fiber": {
+      "min": 35,
+      "max": 45
+    }
+  }
+}

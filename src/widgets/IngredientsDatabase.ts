@@ -2,19 +2,19 @@ import { Modal, Notice } from "obsidian";
 import type { WorkspaceLeaf } from "obsidian";
 import type DietTrackerPlugin from "../../main";
 import { VIEW_TYPE_INVENTORY } from "../diet-tracker-nav";
-import { parseIngredientsCSV, formatIngredientsCSV, type Ingredient } from "../utils/ingredients-csv";
+import { parseIngredientsCSV, formatIngredientsCSV, type Ingredient } from "@diet-tracker/core";
 import {
 	formatIngredientServingsCSV,
 	parseIngredientServingsCSV,
 	type IngredientServingRow,
-} from "../utils/ingredient-servings-csv";
-import { migrateLegacyServings } from "../utils/ingredient-serving-resolver";
-import { getIngredientNutritionBase } from "../utils/ingredients-csv";
+} from "@diet-tracker/core";
+import { migrateLegacyServings } from "@diet-tracker/core";
+import { getIngredientNutritionBase } from "@diet-tracker/core";
 import {
 	getIngredientDisplayName,
 	getIngredientSubtitle,
 	ingredientIdFromDisplayName,
-} from "../utils/ingredient-display";
+} from "@diet-tracker/core";
 import { mountDeleteButton, mountIconButton } from "../ui/diet-actions";
 import {
 	legacyUnitString,
@@ -22,13 +22,23 @@ import {
 	NUTRITION_STANDARD_AMOUNT,
 	type BaseUnit,
 	type MacroValues,
-} from "../utils/serving-units";
-import { checkMacroCalories, parseOptionalMacroInput } from "../utils/macro-calorie-check";
+} from "@diet-tracker/core";
+import { checkMacroCalories, parseOptionalMacroInput } from "@diet-tracker/core";
+import {
+	applyIngredientFormSave,
+	buildCustomServingRow,
+	buildIngredientFormPayload,
+	parseServingIdInput,
+	wantsAddCustomServing,
+	type IngredientFormPayload,
+} from "@diet-tracker/core";
 
 function formatNumber(value: number | null): string {
 	if (value === null) return "—";
 	return value.toFixed(1);
 }
+
+export type { IngredientFormPayload };
 
 export class IngredientsDatabase {
 	private container: HTMLElement;
@@ -65,6 +75,7 @@ export class IngredientsDatabase {
 
 		this.renderToolbar();
 		this.renderTable();
+		this.applyPendingSearch();
 	}
 
 	private async loadData() {
@@ -138,6 +149,13 @@ export class IngredientsDatabase {
 		}
 
 		this.renderTableBody();
+	}
+
+	applyPendingSearch() {
+		const query = this.plugin.takePendingIngredientsSearch();
+		if (!query || !this.searchInput) return;
+		this.searchInput.value = query;
+		this.filterIngredients();
 	}
 
 	private renderTable() {
@@ -285,31 +303,35 @@ export class IngredientsDatabase {
 			this.plugin.app,
 			mode,
 			ingredient,
+			ingredient ? () => this.openServingsModal(ingredient) : undefined,
 			async payload => {
 				if (mode === "add") {
 					if (this.ingredients.some(i => i.ingredient === payload.ingredient.ingredient)) {
 						new Notice(`Ingredient id "${payload.ingredient.ingredient}" already exists`);
 						return;
 					}
-					this.ingredients.push(payload.ingredient);
-					this.ingredients.sort((a, b) =>
-						getIngredientDisplayName(a).localeCompare(getIngredientDisplayName(b))
-					);
-					if (payload.initialServing) {
-						this.ingredientServings.push(payload.initialServing);
-					}
 				} else {
 					const index = this.ingredients.findIndex(
 						i => i.ingredient === payload.ingredient.ingredient
 					);
 					if (index === -1) return;
-					this.ingredients[index] = payload.ingredient;
 				}
 
-				await this.saveIngredients();
-				if (payload.initialServing) {
+				const applied = applyIngredientFormSave(
+					this.ingredients,
+					this.ingredientServings,
+					mode,
+					payload
+				);
+				this.ingredients = applied.ingredients.sort((a, b) =>
+					getIngredientDisplayName(a).localeCompare(getIngredientDisplayName(b))
+				);
+				this.ingredientServings = applied.servings;
+
+				if (applied.shouldSaveServings) {
 					await this.saveIngredientServings();
 				}
+				await this.saveIngredients();
 				this.filterIngredients();
 				new Notice(
 					mode === "add"
@@ -407,25 +429,26 @@ export class IngredientsDatabase {
 	}
 }
 
-interface IngredientFormPayload {
-	ingredient: Ingredient;
-	initialServing?: IngredientServingRow;
-}
-
-class IngredientFormModal extends Modal {
+export class IngredientFormModal extends Modal {
 	private mode: "add" | "edit";
 	private existing: Ingredient | undefined;
+	private initialDisplayName: string | undefined;
+	private onManageLogUnits: (() => void) | undefined;
 	private onSave: (payload: IngredientFormPayload) => Promise<void>;
 
 	constructor(
 		app: any,
 		mode: "add" | "edit",
 		existing: Ingredient | undefined,
-		onSave: (payload: IngredientFormPayload) => Promise<void>
+		onManageLogUnits: (() => void) | undefined,
+		onSave: (payload: IngredientFormPayload) => Promise<void>,
+		initialDisplayName?: string
 	) {
 		super(app);
 		this.mode = mode;
 		this.existing = existing;
+		this.initialDisplayName = initialDisplayName;
+		this.onManageLogUnits = onManageLogUnits;
 		this.onSave = onSave;
 	}
 
@@ -448,28 +471,32 @@ class IngredientFormModal extends Modal {
 		} else {
 			contentEl.createEl("p", {
 				cls: "setting-item-description",
-				text: "Macros are normalized to per 100 g or 100 ml. Shared g/ml log units are built in — add custom servings (can, pouch) via Log units after saving.",
+				text: "Enter label macros for the reference amount below — they are stored normalized to per 100 g or 100 ml. Add custom log units (can, pouch) via Log units after saving.",
 			});
 		}
 
 		const form = contentEl.createEl("div", { cls: "add-ingredient-form" });
 
-		const displayGroup = form.createEl("div", { cls: "input-group full-width" });
+		const displayGroup = form.createEl("div", { cls: "input-group full-width display-name-group" });
 		displayGroup.createEl("label", { text: "Display name *" });
 		const displayInput = displayGroup.createEl("input", { type: "text" }) as HTMLInputElement;
 		displayInput.placeholder = "e.g., Dorada Beer";
 		if (isEdit) {
 			displayInput.value = getIngredientDisplayName(this.existing!);
+		} else if (this.initialDisplayName) {
+			displayInput.value = this.initialDisplayName;
 		}
 
-		const idPreviewGroup = form.createEl("div", { cls: "input-group full-width id-preview-group" });
-		const idPreviewLabel = idPreviewGroup.createEl("span", { cls: "input-hint id-preview-hint" });
+		const idPreviewLabel = displayGroup.createEl("span", {
+			cls: "input-hint id-preview-hint",
+		});
 
 		const updateIdPreview = () => {
 			if (isEdit) {
-				idPreviewGroup.addClass("hidden");
+				idPreviewLabel.addClass("hidden");
 				return;
 			}
+			idPreviewLabel.removeClass("hidden");
 			const id = ingredientIdFromDisplayName(displayInput.value);
 			idPreviewLabel.setText(id ? `Database id: ${id}` : "Database id: (from display name)");
 		};
@@ -477,29 +504,27 @@ class IngredientFormModal extends Modal {
 		updateIdPreview();
 
 		const baseRow = form.createEl("div", { cls: "form-row macros-ref-row" });
-		const baseGroup = baseRow.createEl("div", { cls: "input-group input-group-base-select" });
-		baseGroup.createEl("label", { text: "Nutrition base *" });
-		const baseSelect = baseGroup.createEl("select") as HTMLSelectElement;
-		baseSelect.createEl("option", { value: "g", text: "Weight (g)" });
-		baseSelect.createEl("option", { value: "ml", text: "Volume (ml)" });
-		if (isEdit) {
-			baseSelect.disabled = true;
-			baseSelect.value = getIngredientNutritionBase(this.existing!);
-		}
 
-		const refGroup = baseRow.createEl("div", {
-			cls: `input-group input-group-compact${isEdit ? " hidden" : ""}`,
-		});
-		refGroup.createEl("label", { text: "Macros are per *" });
+		const refGroup = baseRow.createEl("div", { cls: "input-group input-group-compact macro-per-group" });
+		const refLabel = refGroup.createEl("label", { cls: "macro-per-label", text: "Macros are per" });
 		const refInline = refGroup.createEl("div", { cls: "macro-ref-inline" });
 		const refInput = refInline.createEl("input", {
 			type: "number",
-			cls: "macro-input-compact",
+			cls: "macro-ref-amount-input",
 		}) as HTMLInputElement;
-		refInput.value = String(NUTRITION_STANDARD_AMOUNT);
+		refInput.value = String(
+			isEdit && this.existing
+				? this.existing.nutrition_per ?? NUTRITION_STANDARD_AMOUNT
+				: NUTRITION_STANDARD_AMOUNT
+		);
 		refInput.min = "0.1";
 		refInput.step = "any";
-		const refUnitEl = refInline.createEl("span", { cls: "macro-ref-unit", text: "g" });
+		const baseSelect = refInline.createEl("select", { cls: "macro-ref-base-select" }) as HTMLSelectElement;
+		baseSelect.createEl("option", { value: "g", text: "g" });
+		baseSelect.createEl("option", { value: "ml", text: "ml" });
+		baseSelect.value = isEdit && this.existing
+			? getIngredientNutritionBase(this.existing)
+			: "g";
 
 		const abvGroup = baseRow.createEl("div", { cls: "input-group input-group-compact abv-group hidden" });
 		abvGroup.createEl("label", { text: "ABV %" });
@@ -521,12 +546,6 @@ class IngredientFormModal extends Modal {
 		const fiberInput = this.addMacroField(macrosRow, "Fib (g)", "fiber");
 
 		if (isEdit && this.existing) {
-			const per = this.existing.nutrition_per ?? NUTRITION_STANDARD_AMOUNT;
-			const base = getIngredientNutritionBase(this.existing);
-			form.createEl("p", {
-				cls: "setting-item-description",
-				text: `Macros below are per ${per} ${base} (as stored in the database).`,
-			});
 			kcalInput.value = this.existing.kcal != null ? String(this.existing.kcal) : "";
 			proteinInput.value = this.existing.protein_g != null ? String(this.existing.protein_g) : "";
 			fatInput.value = this.existing.fat_g != null ? String(this.existing.fat_g) : "";
@@ -535,18 +554,32 @@ class IngredientFormModal extends Modal {
 			abvInput.value = this.existing.abv_pct != null ? String(this.existing.abv_pct) : "";
 		}
 
-		const servingSection = form.createEl("div", { cls: "input-group full-width serving-section" });
 		let servingCheckbox: HTMLInputElement | null = null;
-		let servingFields: HTMLElement | null = null;
 		let servingIdInput: HTMLInputElement | null = null;
 		let servingLabelInput: HTMLInputElement | null = null;
 		let servingAmountInput: HTMLInputElement | null = null;
 
-		if (!isEdit) {
+		if (isEdit && this.onManageLogUnits) {
+			const logUnitsGroup = form.createEl("div", { cls: "input-group full-width log-units-manage" });
+			logUnitsGroup.createEl("p", {
+				cls: "setting-item-description",
+				text: "Custom log units (can, bottle, slice…) are managed separately from macros.",
+			});
+			const manageBtn = logUnitsGroup.createEl("button", {
+				text: "Manage log units…",
+				cls: "mod-button log-units-manage-btn",
+				attr: { type: "button" },
+			});
+			manageBtn.addEventListener("click", () => {
+				this.close();
+				this.onManageLogUnits!();
+			});
+		} else if (!isEdit) {
+			const servingSection = form.createEl("div", { cls: "input-group full-width serving-section" });
 			const servingToggle = servingSection.createEl("label", { cls: "checkbox-label" });
 			servingCheckbox = servingToggle.createEl("input", { type: "checkbox" }) as HTMLInputElement;
 			servingToggle.createSpan({ text: " Add custom default log unit (can, pouch, glass…)" });
-			servingFields = servingSection.createEl("div", { cls: "serving-fields hidden" });
+			const servingFields = servingSection.createEl("div", { cls: "serving-fields hidden" });
 
 			const servingRow = servingFields.createEl("div", { cls: "form-row" });
 			const servingIdGroup = servingRow.createEl("div", { cls: "input-group" });
@@ -566,7 +599,7 @@ class IngredientFormModal extends Modal {
 			servingAmountInput.placeholder = "Same as macros reference";
 
 			servingCheckbox.addEventListener("change", () => {
-				servingFields?.toggleClass("hidden", !servingCheckbox!.checked);
+				servingFields.toggleClass("hidden", !servingCheckbox!.checked);
 			});
 		}
 
@@ -574,12 +607,6 @@ class IngredientFormModal extends Modal {
 			cls: `input-group full-width normalized-preview${isEdit ? " hidden" : ""}`,
 		});
 		const previewEl = previewGroup.createEl("span", { cls: "input-hint", text: "" });
-
-		const skipGroup = form.createEl("div", { cls: "input-group full-width" });
-		const skipLabel = skipGroup.createEl("label", { cls: "checkbox-label" });
-		const skipCheckbox = skipLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
-		skipLabel.createSpan({ text: " Exclude from Use First (long shelf life)" });
-		if (isEdit) skipCheckbox.checked = this.existing!.skip_use_first;
 
 		const notesGroup = form.createEl("div", { cls: "input-group full-width" });
 		notesGroup.createEl("label", { text: "Notes" });
@@ -591,11 +618,11 @@ class IngredientFormModal extends Modal {
 
 		const updateAbvVisibility = () => {
 			abvGroup.toggleClass("hidden", baseSelect.value !== "ml");
-			if (!isEdit) {
-				refUnitEl.setText(baseSelect.value as BaseUnit);
-			}
 		};
-		baseSelect.addEventListener("change", updateAbvVisibility);
+		baseSelect.addEventListener("change", () => {
+			updateAbvVisibility();
+			updatePreview();
+		});
 		updateAbvVisibility();
 
 		const updatePreview = () => {
@@ -651,7 +678,6 @@ class IngredientFormModal extends Modal {
 			for (const input of [refInput, kcalInput, proteinInput, fatInput, carbsInput, fiberInput]) {
 				input.addEventListener("input", updatePreview);
 			}
-			baseSelect.addEventListener("change", updatePreview);
 			updatePreview();
 		}
 
@@ -672,7 +698,6 @@ class IngredientFormModal extends Modal {
 				fiberInput,
 				abvInput,
 				notesInput,
-				skipCheckbox,
 				servingCheckbox,
 				servingIdInput,
 				servingLabelInput,
@@ -701,112 +726,45 @@ class IngredientFormModal extends Modal {
 		fiberInput: HTMLInputElement;
 		abvInput: HTMLInputElement;
 		notesInput: HTMLTextAreaElement;
-		skipCheckbox: HTMLInputElement;
 		servingCheckbox: HTMLInputElement | null;
 		servingIdInput: HTMLInputElement | null;
 		servingLabelInput: HTMLInputElement | null;
 		servingAmountInput: HTMLInputElement | null;
 	}) {
-		const displayName = fields.displayInput.value.trim();
-		if (!displayName) {
-			new Notice("Display name is required");
-			return;
-		}
-
-		const nutritionBase = (this.mode === "edit"
-			? getIngredientNutritionBase(this.existing!)
-			: fields.baseSelect.value) as BaseUnit;
-
 		const parseMacro = (input: HTMLInputElement): number | null =>
 			input.value ? parseFloat(input.value) : null;
 
-		const built: Ingredient = this.mode === "edit"
-			? { ...this.existing! }
-			: {
-				ingredient: ingredientIdFromDisplayName(displayName),
-				unit: legacyUnitString(nutritionBase, NUTRITION_STANDARD_AMOUNT),
-				kcal: null,
-				protein_g: null,
-				fat_g: null,
-				carbs_g: null,
-				fiber_g: null,
-				notes: "",
-				skip_use_first: false,
-				nutrition_base: nutritionBase,
-				nutrition_per: NUTRITION_STANDARD_AMOUNT,
-				default_serving_id: nutritionBase,
-				abv_pct: null,
-			};
+		const abvRaw = fields.abvInput.value.trim();
+		const servingAmountRaw = fields.servingAmountInput?.value.trim() ?? "";
+		const parsedServingAmount = servingAmountRaw ? parseFloat(servingAmountRaw) : NaN;
 
-		if (!built.ingredient) {
-			new Notice("Could not derive ingredient id from display name");
+		const result = buildIngredientFormPayload(this.mode, this.existing, {
+			displayName: fields.displayInput.value,
+			nutritionBase: fields.baseSelect.value as BaseUnit,
+			referenceAmount: parseFloat(fields.refInput.value),
+			kcal: parseMacro(fields.kcalInput),
+			protein_g: parseMacro(fields.proteinInput),
+			fat_g: parseMacro(fields.fatInput),
+			carbs_g: parseMacro(fields.carbsInput),
+			fiber_g: parseMacro(fields.fiberInput),
+			abv_pct:
+				fields.baseSelect.value === "ml" && abvRaw !== "" ? parseFloat(abvRaw) : null,
+			notes: fields.notesInput.value,
+			addCustomServing: wantsAddCustomServing({
+				checkboxChecked: fields.servingCheckbox?.checked ?? false,
+				servingId: fields.servingIdInput?.value ?? "",
+			}),
+			servingId: fields.servingIdInput?.value,
+			servingLabel: fields.servingLabelInput?.value,
+			servingAmount: Number.isFinite(parsedServingAmount) ? parsedServingAmount : undefined,
+		});
+
+		if (!result.ok) {
+			new Notice(result.error);
 			return;
 		}
 
-		built.display_name = displayName;
-		built.kcal = parseMacro(fields.kcalInput);
-		built.protein_g = parseMacro(fields.proteinInput);
-		built.fat_g = parseMacro(fields.fatInput);
-		built.carbs_g = parseMacro(fields.carbsInput);
-		built.fiber_g = parseMacro(fields.fiberInput);
-		built.notes = fields.notesInput.value;
-		built.skip_use_first = fields.skipCheckbox.checked;
-		built.abv_pct = nutritionBase === "ml" && fields.abvInput.value
-			? parseFloat(fields.abvInput.value)
-			: null;
-
-		if (this.mode === "add") {
-			const referenceAmount = parseFloat(fields.refInput.value);
-			if (!referenceAmount || referenceAmount <= 0) {
-				new Notice("Reference amount must be greater than 0");
-				return;
-			}
-			const rawMacros: MacroValues = {
-				kcal: built.kcal,
-				protein_g: built.protein_g,
-				fat_g: built.fat_g,
-				carbs_g: built.carbs_g,
-				fiber_g: built.fiber_g,
-			};
-			const normalized = normalizeMacrosToStandardBase(rawMacros, referenceAmount);
-			built.kcal = normalized.kcal;
-			built.protein_g = normalized.protein_g;
-			built.fat_g = normalized.fat_g;
-			built.carbs_g = normalized.carbs_g;
-			built.fiber_g = normalized.fiber_g;
-		}
-
-		let initialServing: IngredientServingRow | undefined;
-
-		if (this.mode === "add" && fields.servingCheckbox?.checked) {
-			const referenceAmount = parseFloat(fields.refInput.value);
-			const servingAmount = fields.servingAmountInput?.value
-				? parseFloat(fields.servingAmountInput.value)
-				: referenceAmount;
-			const servingId = fields.servingIdInput?.value.trim().toLowerCase().replace(/\s+/g, "_") ?? "";
-			const servingLabel = fields.servingLabelInput?.value.trim() ?? "";
-
-			if (!servingId) {
-				new Notice("Serving id is required when adding a custom log unit");
-				return;
-			}
-			if (!servingAmount || servingAmount <= 0) {
-				new Notice("Serving amount must be greater than 0");
-				return;
-			}
-
-			built.default_serving_id = servingId;
-			initialServing = {
-				ingredient: built.ingredient,
-				serving_id: servingId,
-				label: servingLabel || servingId.replace(/_/g, " "),
-				amount: servingAmount,
-				base_unit: nutritionBase,
-				is_default: true,
-			};
-		}
-
-		await this.onSave({ ingredient: built, initialServing });
+		await this.onSave(result.payload);
 		this.close();
 	}
 
@@ -818,6 +776,7 @@ class IngredientFormModal extends Modal {
 class ServingsEditorModal extends Modal {
 	private ingredient: Ingredient;
 	private rows: IngredientServingRow[];
+	private selectedDefaultId: string;
 	private onSave: (rows: IngredientServingRow[], defaultServingId: string) => Promise<void>;
 
 	constructor(
@@ -829,6 +788,12 @@ class ServingsEditorModal extends Modal {
 		super(app);
 		this.ingredient = ingredient;
 		this.rows = rows.map(r => ({ ...r }));
+		const base = getIngredientNutritionBase(ingredient);
+		const defaultRow = this.rows.find(r => r.is_default);
+		this.selectedDefaultId =
+			ingredient.default_serving_id === "g" || ingredient.default_serving_id === "ml"
+				? ingredient.default_serving_id
+				: defaultRow?.serving_id ?? ingredient.default_serving_id ?? base;
 		this.onSave = onSave;
 	}
 
@@ -842,30 +807,43 @@ class ServingsEditorModal extends Modal {
 		});
 		contentEl.createEl("p", {
 			cls: "setting-item-description",
-			text: `Built-in ${base} is always available. Add custom units (can, pouch, glass) as multiples of ${base}.`,
+			text: `Built-in ${base} is always available. Add custom units (can, pouch, glass) as multiples of ${base}. Click Save to persist changes.`,
 		});
 
 		const list = contentEl.createEl("div", { cls: "servings-list" });
+
 		const renderList = () => {
 			list.empty();
 
-			list.createEl("div", { cls: "serving-row serving-row-global" })
-				.createEl("span", { text: `${base} (built-in, always available)` });
+			const builtinRow = list.createEl("div", { cls: "serving-row serving-row-global" });
+			const builtinRadio = builtinRow.createEl("input", {
+				type: "radio",
+				attr: { name: "default-serving" },
+			}) as HTMLInputElement;
+			builtinRadio.checked = this.selectedDefaultId === base;
+			builtinRadio.addEventListener("change", () => {
+				if (builtinRadio.checked) {
+					this.selectedDefaultId = base;
+					for (const r of this.rows) r.is_default = false;
+				}
+			});
+			builtinRow.createEl("span", { cls: "serving-label", text: `${base} (built-in)` });
+			builtinRow.createEl("span", { cls: "serving-meta", text: "always available" });
 
-			for (let i = 0; i < this.rows.length; i++) {
-				const row = this.rows[i];
+			for (const row of this.rows) {
 				const rowEl = list.createEl("div", { cls: "serving-row" });
 
 				const defaultRadio = rowEl.createEl("input", {
 					type: "radio",
 					attr: { name: "default-serving" },
 				}) as HTMLInputElement;
-				defaultRadio.checked =
-					this.ingredient.default_serving_id === row.serving_id
-					|| (!this.ingredient.default_serving_id && row.is_default);
+				defaultRadio.checked = this.selectedDefaultId === row.serving_id;
 				defaultRadio.addEventListener("change", () => {
-					for (const r of this.rows) r.is_default = false;
-					row.is_default = true;
+					if (defaultRadio.checked) {
+						this.selectedDefaultId = row.serving_id;
+						for (const r of this.rows) r.is_default = false;
+						row.is_default = true;
+					}
 				});
 
 				rowEl.createEl("span", { cls: "serving-label", text: row.label });
@@ -875,7 +853,10 @@ class ServingsEditorModal extends Modal {
 					label: "Remove serving",
 					confirmMessage: `Remove log unit "${row.label}"?`,
 					onDelete: () => {
-						this.rows.splice(i, 1);
+						this.rows = this.rows.filter(r => r.serving_id !== row.serving_id);
+						if (this.selectedDefaultId === row.serving_id) {
+							this.selectedDefaultId = base;
+						}
 						renderList();
 					},
 				});
@@ -887,7 +868,7 @@ class ServingsEditorModal extends Modal {
 		const addSection = contentEl.createEl("div", { cls: "add-serving-form" });
 		addSection.createEl("h3", { text: "Add unit" });
 
-		const addRow = addSection.createEl("div", { cls: "form-row" });
+		const addRow = addSection.createEl("div", { cls: "form-row add-serving-row" });
 		const idGroup = addRow.createEl("div", { cls: "input-group" });
 		idGroup.createEl("label", { text: "Id" });
 		const idInput = idGroup.createEl("input", { type: "text" }) as HTMLInputElement;
@@ -903,45 +884,69 @@ class ServingsEditorModal extends Modal {
 		const amountInput = amountGroup.createEl("input", { type: "number" }) as HTMLInputElement;
 		amountInput.step = "any";
 
-		addSection.createEl("button", { text: "Add unit" }).addEventListener("click", () => {
-			const servingId = idInput.value.trim().toLowerCase().replace(/\s+/g, "_");
+		const addUnit = () => {
+			const servingId = parseServingIdInput(idInput.value);
 			const amount = parseFloat(amountInput.value);
-			if (!servingId) {
-				new Notice("Serving id is required");
-				return;
-			}
-			if (!amount || amount <= 0) {
-				new Notice("Amount must be greater than 0");
-				return;
-			}
-			if (this.rows.some(r => r.serving_id === servingId)) {
-				new Notice("Serving id already exists");
+			const row = buildCustomServingRow(
+				this.ingredient.ingredient,
+				servingId,
+				labelInput.value.trim(),
+				amount,
+				base,
+				this.rows
+			);
+			if (typeof row === "string") {
+				new Notice(row);
 				return;
 			}
 
-			this.rows.push({
-				ingredient: this.ingredient.ingredient,
-				serving_id: servingId,
-				label: labelInput.value.trim() || servingId.replace(/_/g, " "),
-				amount,
-				base_unit: base,
-				is_default: this.rows.length === 0,
-			});
+			this.rows.push(row);
+			if (this.rows.length === 1) {
+				this.selectedDefaultId = row.serving_id;
+				row.is_default = true;
+			}
 
 			idInput.value = "";
 			labelInput.value = "";
 			amountInput.value = "";
 			renderList();
+			new Notice(`Added "${row.label}" — click Save to persist`);
+			idInput.focus();
+		};
+
+		const addBtn = addSection.createEl("button", {
+			text: "Add unit",
+			cls: "mod-button add-serving-btn",
+			attr: { type: "button" },
 		});
+		addBtn.addEventListener("click", addUnit);
+
+		for (const input of [idInput, labelInput, amountInput]) {
+			input.addEventListener("keydown", (e: KeyboardEvent) => {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					addUnit();
+				}
+			});
+		}
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-		actions.createEl("button", { cls: "mod-cta", text: "Save" }).addEventListener("click", async () => {
-			const defaultRow = this.rows.find(r => r.is_default);
-			const defaultId = defaultRow?.serving_id ?? base;
-			await this.onSave(this.rows, defaultId);
-			this.close();
-		});
-		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+		actions.createEl("button", { cls: "mod-cta", text: "Save", attr: { type: "button" } })
+			.addEventListener("click", async () => {
+				const defaultId = this.selectedDefaultId || base;
+				for (const r of this.rows) {
+					r.is_default = r.serving_id === defaultId;
+				}
+				try {
+					await this.onSave(this.rows, defaultId);
+					this.close();
+				} catch (err) {
+					console.error("Failed to save log units", err);
+					new Notice("Failed to save log units — check console for details");
+				}
+			});
+		actions.createEl("button", { text: "Cancel", attr: { type: "button" } })
+			.addEventListener("click", () => this.close());
 	}
 
 	onClose() {

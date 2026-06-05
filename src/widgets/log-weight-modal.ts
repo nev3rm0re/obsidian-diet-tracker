@@ -1,5 +1,5 @@
 import { Modal, Notice } from "obsidian";
-import type { WeightEntry } from "../utils/csv";
+import type { WeightEntry } from "@diet-tracker/core";
 
 export interface LogWeightModalOptions {
 	date: string;

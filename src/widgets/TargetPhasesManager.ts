@@ -1,9 +1,15 @@
 import { Modal, Notice } from "obsidian";
 import type DietTrackerPlugin from "../../main";
+import { mountDeleteButton, mountIconButton } from "../ui/diet-actions";
+import { mountPhaseTargetsForm } from "../ui/phase-targets-form";
 import { 
 	type TargetPhase, parseTargetsCSV, formatTargetsCSV, createDefaultTargetPhases 
-} from "../utils/targets-csv";
+} from "@diet-tracker/core";
 import { type MacroTargets } from "../settings";
+
+function cloneMacroTargets(targets: MacroTargets): MacroTargets {
+	return JSON.parse(JSON.stringify(targets)) as MacroTargets;
+}
 
 export class TargetPhasesManager {
 	private container: HTMLElement;
@@ -97,32 +103,28 @@ export class TargetPhasesManager {
 
 		this.widgetEl = this.container.createEl("div", { cls: "target-phases-manager" });
 
-		const header = this.widgetEl.createEl("div", {
-			cls: `phases-header${this.options.showPageTitle === false ? " phases-header--embedded" : ""}`,
-		});
-
 		if (this.options.showPageTitle !== false) {
+			const header = this.widgetEl.createEl("div", { cls: "phases-header" });
 			header.createEl("h1", { text: "Target Phases" });
 		}
-
-		const addBtn = header.createEl("button", { cls: "action-btn primary", text: "+ New Phase" });
-		addBtn.addEventListener("click", () => this.openAddPhaseModal());
 
 		if (this.phases.length === 0) {
 			const empty = this.widgetEl.createEl("div", { cls: "empty-message" });
 			empty.createEl("p", { text: "No target phases defined yet." });
-			empty.createEl("p", { text: "Click '+ New Phase' to create your first phase, or create a default set." });
+			empty.createEl("p", { text: "Create a new phase below, or start from a default set." });
 			
 			const defaultBtn = empty.createEl("button", { cls: "action-btn", text: "Create Default Phases" });
 			defaultBtn.addEventListener("click", () => this.createDefaultPhases());
-			return;
+		} else {
+			const groupedByPhase = this.groupByPhase();
+			for (const [phaseName, phaseEntries] of Object.entries(groupedByPhase)) {
+				this.renderPhaseGroup(phaseName, phaseEntries);
+			}
 		}
 
-		const groupedByPhase = this.groupByPhase();
-		
-		for (const [phaseName, phaseEntries] of Object.entries(groupedByPhase)) {
-			this.renderPhaseGroup(phaseName, phaseEntries);
-		}
+		const footer = this.widgetEl.createEl("div", { cls: "phases-footer" });
+		const addBtn = footer.createEl("button", { cls: "action-btn primary", text: "+ New Phase" });
+		addBtn.addEventListener("click", () => this.openAddPhaseModal());
 	}
 
 	private groupByPhase(): Record<string, TargetPhase[]> {
@@ -161,16 +163,22 @@ export class TargetPhasesManager {
 
 		const cardActions = cardHeader.createEl("div", { cls: "phase-actions" });
 		
-		const editBtn = cardActions.createEl("button", { cls: "phase-action-btn", text: "Edit" });
-		editBtn.addEventListener("click", () => this.openEditPhaseModal(entries));
+		mountIconButton(cardActions, {
+			label: `Edit phase ${phaseName}`,
+			icon: "pencil",
+			onClick: () => this.openEditPhaseModal(entries),
+		});
 
 		if (isActive) {
 			const endBtn = cardActions.createEl("button", { cls: "phase-action-btn", text: "End Phase" });
 			endBtn.addEventListener("click", () => this.endPhase(entries));
 		}
 
-		const deleteBtn = cardActions.createEl("button", { cls: "phase-action-btn danger", text: "Delete" });
-		deleteBtn.addEventListener("click", () => this.deletePhase(entries));
+		mountDeleteButton(cardActions, {
+			label: `Delete phase ${phaseName}`,
+			confirmMessage: `Delete phase "${phaseName}"?`,
+			onDelete: () => this.deletePhase(entries),
+		});
 
 		const targetsTable = card.createEl("table", { cls: "phase-targets-table" });
 		
@@ -209,9 +217,50 @@ export class TargetPhasesManager {
 		new Notice("Created default target phases");
 	}
 
+	private getTemplateTargetsForNewPhase(): { rest: MacroTargets; training: MacroTargets } {
+		const defaultPhases = createDefaultTargetPhases();
+		const fallback = {
+			rest: defaultPhases.find(p => p.dayType === "rest")!.targets,
+			training: defaultPhases.find(p => p.dayType === "training")!.targets,
+		};
+
+		const templateEntries = this.findTemplatePhaseEntries();
+		if (!templateEntries) {
+			return {
+				rest: cloneMacroTargets(fallback.rest),
+				training: cloneMacroTargets(fallback.training),
+			};
+		}
+
+		const restEntry = templateEntries.find(e => e.dayType === "rest");
+		const trainingEntry = templateEntries.find(e => e.dayType === "training");
+		return {
+			rest: cloneMacroTargets(restEntry?.targets ?? fallback.rest),
+			training: cloneMacroTargets(trainingEntry?.targets ?? fallback.training),
+		};
+	}
+
+	/** Active phase first, otherwise the phase with the latest start date. */
+	private findTemplatePhaseEntries(): TargetPhase[] | null {
+		const groups = Object.values(this.groupByPhase());
+		if (groups.length === 0) return null;
+
+		const active = groups.filter(entries => !entries[0].endDate);
+		if (active.length > 0) {
+			active.sort((a, b) => b[0].startDate.localeCompare(a[0].startDate));
+			return active[0];
+		}
+
+		groups.sort((a, b) => b[0].startDate.localeCompare(a[0].startDate));
+		return groups[0];
+	}
+
 	private openAddPhaseModal() {
+		const { rest, training } = this.getTemplateTargetsForNewPhase();
 		const modal = new AddPhaseModal(
 			this.plugin.app,
+			rest,
+			training,
 			async (phaseName, startDate, restTargets, trainingTargets) => {
 				this.phases.push({
 					startDate,
@@ -281,8 +330,6 @@ export class TargetPhasesManager {
 	}
 
 	private async deletePhase(entries: TargetPhase[]) {
-		if (!confirm(`Delete phase "${entries[0].phase}"?`)) return;
-
 		const entriesToRemove = new Set(entries);
 		this.phases = this.phases.filter(p => !entriesToRemove.has(p));
 		
@@ -305,10 +352,19 @@ export class TargetPhasesManager {
 }
 
 class AddPhaseModal extends Modal {
+	private restDefaults: MacroTargets;
+	private trainingDefaults: MacroTargets;
 	private onSave: (phaseName: string, startDate: string, restTargets: MacroTargets, trainingTargets: MacroTargets) => Promise<void>;
 
-	constructor(app: any, onSave: (phaseName: string, startDate: string, restTargets: MacroTargets, trainingTargets: MacroTargets) => Promise<void>) {
+	constructor(
+		app: any,
+		restDefaults: MacroTargets,
+		trainingDefaults: MacroTargets,
+		onSave: (phaseName: string, startDate: string, restTargets: MacroTargets, trainingTargets: MacroTargets) => Promise<void>
+	) {
 		super(app);
+		this.restDefaults = restDefaults;
+		this.trainingDefaults = trainingDefaults;
 		this.onSave = onSave;
 	}
 
@@ -330,22 +386,10 @@ class AddPhaseModal extends Modal {
 		dateInput.value = new Date().toISOString().split("T")[0];
 
 		contentEl.createEl("h3", { text: "Rest Day Targets" });
-		const restTargets = this.renderTargetsForm(contentEl, {
-			kcal: { min: 2500, max: 2500 },
-			protein: { min: 150, max: 200 },
-			fat: { min: 60, max: 80 },
-			carbs: { min: 250, max: null },
-			fiber: { min: 30, max: 40 }
-		});
+		const restTargets = mountPhaseTargetsForm(contentEl, this.restDefaults);
 
 		contentEl.createEl("h3", { text: "Training Day Targets" });
-		const trainingTargets = this.renderTargetsForm(contentEl, {
-			kcal: { min: 3000, max: 3000 },
-			protein: { min: 150, max: 200 },
-			fat: { min: 60, max: 80 },
-			carbs: { min: 350, max: null },
-			fiber: { min: 30, max: 40 }
-		});
+		const trainingTargets = mountPhaseTargetsForm(contentEl, this.trainingDefaults);
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
 
@@ -371,52 +415,6 @@ class AddPhaseModal extends Modal {
 
 		const cancelBtn = actions.createEl("button", { text: "Cancel" });
 		cancelBtn.addEventListener("click", () => this.close());
-	}
-
-	private renderTargetsForm(container: HTMLElement, defaults: MacroTargets): { getTargets: () => MacroTargets } {
-		const form = container.createEl("div", { cls: "targets-form" });
-		
-		const inputs: Record<string, { min: HTMLInputElement; max: HTMLInputElement }> = {};
-		
-		const macros = [
-			{ key: "kcal", label: "Calories", unit: "" },
-			{ key: "protein", label: "Protein", unit: "g" },
-			{ key: "fat", label: "Fat", unit: "g" },
-			{ key: "carbs", label: "Carbs", unit: "g" },
-			{ key: "fiber", label: "Fiber", unit: "g" }
-		];
-
-		for (const macro of macros) {
-			const row = form.createEl("div", { cls: "target-row" });
-			row.createEl("label", { text: macro.label });
-			
-			const minInput = row.createEl("input", { type: "number", cls: "target-input" }) as HTMLInputElement;
-			minInput.value = String((defaults as any)[macro.key].min);
-			minInput.placeholder = "min";
-			
-			row.createEl("span", { text: "–" });
-			
-			const maxInput = row.createEl("input", { type: "number", cls: "target-input" }) as HTMLInputElement;
-			const maxVal = (defaults as any)[macro.key].max;
-			maxInput.value = maxVal !== null ? String(maxVal) : "";
-			maxInput.placeholder = "max (optional)";
-			
-			if (macro.unit) {
-				row.createEl("span", { text: macro.unit });
-			}
-			
-			inputs[macro.key] = { min: minInput, max: maxInput };
-		}
-
-		return {
-			getTargets: () => ({
-				kcal: { min: Number(inputs.kcal.min.value) || 0, max: inputs.kcal.max.value ? Number(inputs.kcal.max.value) : null },
-				protein: { min: Number(inputs.protein.min.value) || 0, max: inputs.protein.max.value ? Number(inputs.protein.max.value) : null },
-				fat: { min: Number(inputs.fat.min.value) || 0, max: inputs.fat.max.value ? Number(inputs.fat.max.value) : null },
-				carbs: { min: Number(inputs.carbs.min.value) || 0, max: inputs.carbs.max.value ? Number(inputs.carbs.max.value) : null },
-				fiber: { min: Number(inputs.fiber.min.value) || 0, max: inputs.fiber.max.value ? Number(inputs.fiber.max.value) : null }
-			})
-		};
 	}
 
 	onClose() {
@@ -466,10 +464,10 @@ class EditPhaseModal extends Modal {
 		dateInput.value = this.startDate;
 
 		contentEl.createEl("h3", { text: "Rest Day Targets" });
-		const restTargets = this.renderTargetsForm(contentEl, this.restDefaults);
+		const restTargets = mountPhaseTargetsForm(contentEl, this.restDefaults);
 
 		contentEl.createEl("h3", { text: "Training Day Targets" });
-		const trainingTargets = this.renderTargetsForm(contentEl, this.trainingDefaults);
+		const trainingTargets = mountPhaseTargetsForm(contentEl, this.trainingDefaults);
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
 
@@ -495,52 +493,6 @@ class EditPhaseModal extends Modal {
 
 		const cancelBtn = actions.createEl("button", { text: "Cancel" });
 		cancelBtn.addEventListener("click", () => this.close());
-	}
-
-	private renderTargetsForm(container: HTMLElement, defaults: MacroTargets): { getTargets: () => MacroTargets } {
-		const form = container.createEl("div", { cls: "targets-form" });
-		
-		const inputs: Record<string, { min: HTMLInputElement; max: HTMLInputElement }> = {};
-		
-		const macros = [
-			{ key: "kcal", label: "Calories", unit: "" },
-			{ key: "protein", label: "Protein", unit: "g" },
-			{ key: "fat", label: "Fat", unit: "g" },
-			{ key: "carbs", label: "Carbs", unit: "g" },
-			{ key: "fiber", label: "Fiber", unit: "g" }
-		];
-
-		for (const macro of macros) {
-			const row = form.createEl("div", { cls: "target-row" });
-			row.createEl("label", { text: macro.label });
-			
-			const minInput = row.createEl("input", { type: "number", cls: "target-input" }) as HTMLInputElement;
-			minInput.value = String((defaults as any)[macro.key].min);
-			minInput.placeholder = "min";
-			
-			row.createEl("span", { text: "–" });
-			
-			const maxInput = row.createEl("input", { type: "number", cls: "target-input" }) as HTMLInputElement;
-			const maxVal = (defaults as any)[macro.key].max;
-			maxInput.value = maxVal !== null ? String(maxVal) : "";
-			maxInput.placeholder = "max (optional)";
-			
-			if (macro.unit) {
-				row.createEl("span", { text: macro.unit });
-			}
-			
-			inputs[macro.key] = { min: minInput, max: maxInput };
-		}
-
-		return {
-			getTargets: () => ({
-				kcal: { min: Number(inputs.kcal.min.value) || 0, max: inputs.kcal.max.value ? Number(inputs.kcal.max.value) : null },
-				protein: { min: Number(inputs.protein.min.value) || 0, max: inputs.protein.max.value ? Number(inputs.protein.max.value) : null },
-				fat: { min: Number(inputs.fat.min.value) || 0, max: inputs.fat.max.value ? Number(inputs.fat.max.value) : null },
-				carbs: { min: Number(inputs.carbs.min.value) || 0, max: inputs.carbs.max.value ? Number(inputs.carbs.max.value) : null },
-				fiber: { min: Number(inputs.fiber.min.value) || 0, max: inputs.fiber.max.value ? Number(inputs.fiber.max.value) : null }
-			})
-		};
 	}
 
 	onClose() {

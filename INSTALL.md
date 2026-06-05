@@ -3,43 +3,53 @@
 ## Prerequisites
 
 - [Obsidian](https://obsidian.md/) installed
-- Node.js and Yarn installed (for building)
+- Node.js and Yarn (for building from source)
 
 ## Build the Plugin
 
 ```bash
 cd /path/to/obsidian-diet-tracker
 yarn install
-yarn build
+yarn build:all
 ```
+
+Build runs tests first — fix any failures before installing.
 
 ## Install to Obsidian
 
-### 1. Find your vault's plugins folder
+Plugin id: **`diet-tracker`**. Install into your vault’s `.obsidian/plugins/diet-tracker/` folder.
 
-Your Obsidian vault has a `.obsidian/plugins/` directory. If it doesn't exist, create it.
+The install includes the **MCP server** at `mcp-server/` (with `node_modules` when using `yarn deploy` or `yarn release`).
 
-```bash
-# Replace with your actual vault path
-VAULT_PATH="$HOME/Documents/MyVault"
-
-mkdir -p "$VAULT_PATH/.obsidian/plugins/diet-tracker"
-```
-
-### 2. Copy the plugin files
+### Deploy script (recommended)
 
 ```bash
-# From the plugin project directory
-cp main.js manifest.json styles.css "$VAULT_PATH/.obsidian/plugins/diet-tracker/"
+yarn deploy
 ```
 
-### One-liner (adjust vault path)
+Uses `VAULT_PATH` env var, defaulting to `/Users/4ev3rm0re/Obsidian`:
 
 ```bash
-VAULT_PATH="$HOME/Documents/MyVault" && \
-mkdir -p "$VAULT_PATH/.obsidian/plugins/diet-tracker" && \
-cp main.js manifest.json styles.css "$VAULT_PATH/.obsidian/plugins/diet-tracker/"
+VAULT_PATH="/path/to/your/vault" yarn deploy
 ```
+
+### Manual copy
+
+After `yarn build:all` and staging (or unzip `release/diet-tracker.zip`):
+
+```bash
+VAULT_PATH="/path/to/your/vault"
+cp -r release/staging/diet-tracker/* "$VAULT_PATH/.obsidian/plugins/diet-tracker/"
+```
+
+### Marketplace zip
+
+```bash
+yarn release
+# → release/diet-tracker.zip
+```
+
+Unzip contents into `{vault}/.obsidian/plugins/diet-tracker/`.
 
 ## Enable the Plugin
 
@@ -50,21 +60,32 @@ cp main.js manifest.json styles.css "$VAULT_PATH/.obsidian/plugins/diet-tracker/
 
 ## Verify Installation
 
-- Click the apple icon (🍎) in the left ribbon
-- Or use Command Palette: `Diet Tracker: Open Dashboard`
+- Top nav: Dashboard, Today, Templates, Ingredients, Inventory, Targets, Weight
+- **Settings → Diet Tracker → AI / MCP Setup** — Node.js ✓, MCP bundle ✓
+- Command palette: `Diet Tracker: Open Meal Planner` (Today)
+
+## Connect Claude (MCP)
+
+After install, open **Settings → Diet Tracker → AI / MCP Setup** or see [docs/MCP-SETUP.md](./docs/MCP-SETUP.md).
+
+Requires **Node.js 18+** on your machine (MCP runs outside Obsidian).
 
 ## Development Workflow
 
-For active development, you can symlink instead of copying:
+Symlink the repo for plugin-only dev (MCP from repo `mcp-server/`):
 
 ```bash
-VAULT_PATH="$HOME/Documents/MyVault"
-
-# Remove existing folder if present
+VAULT_PATH="/Users/4ev3rm0re/Obsidian"
 rm -rf "$VAULT_PATH/.obsidian/plugins/diet-tracker"
-
-# Create symlink
 ln -s "$(pwd)" "$VAULT_PATH/.obsidian/plugins/diet-tracker"
 ```
 
-Then run `yarn dev` for hot reloading during development.
+Use **`yarn deploy`** instead of symlink when testing the bundled MCP layout.
+
+Then run `yarn dev` for watch mode. Reload Obsidian after each rebuild.
+
+## More documentation
+
+- [README.md](./README.md) — features overview
+- [docs/MCP-SETUP.md](./docs/MCP-SETUP.md) — Claude Desktop & Code
+- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) — tests, conventions, troubleshooting

@@ -5,20 +5,26 @@ alwaysApply: true
 
 # Diet Tracker design system
 
-Full reference: `docs/DESIGN-SYSTEM.md` (read when changing UI).
+Full reference: `docs/DESIGN-SYSTEM.md` (read when changing UI). Component map: `docs/COMPONENTS.md`. Data/terminology: `docs/DATA-MODEL.md`.
 
 ## Quick rules
 
 1. **Display names, not ids** — Use `getIngredientDisplayName()` for labels. Ids (`snake_case`) are subtitles or read-only hints only.
 
-2. **Delete pattern** — Use `mountDeleteButton()` from `src/ui/diet-actions.ts`. Trash icon (`trash-2` → `trash` on hover), `.diet-btn-icon-danger`, **always** `confirm()` before delete. Never use `×` for delete.
+2. **Meal time, not slot** — User-facing copy says **meal time**. Code may still use `MealSlot` / `slots[]` until 1.0.
 
-3. **Other icon actions** — Use `mountIconButton()` with Lucide icons via Obsidian `setIcon`.
+3. **Delete pattern** — Use `mountDeleteButton()` from `src/ui/diet-actions.ts`. Trash icon (`trash-2` → `trash` on hover), `.diet-btn-icon-danger`, **always** `confirm()` before delete. Never use `×` for delete.
 
-4. **Tables** — Read-only browse UI; edit via modal. No inline double-click cell editing for database records.
+4. **Log pattern** — Use `mountLogButton()` (`utensils`, `.diet-btn-icon-primary`) for eat/log actions.
 
-5. **Modals** — Save = `mod-cta`; destructive footer = `mod-warning` + confirm. Edit modals show fixed id, allow editing `display_name`.
+5. **Other icon actions** — Use `mountIconButton()` with Lucide icons via Obsidian `setIcon`. Overflow: `mountOverflowMenu()` for rare row actions.
 
-6. **Colors** — Destructive: `var(--text-error)`. Use Obsidian theme variables, not hard-coded hex.
+6. **Tables** — Read-only browse UI; edit via modal. Today macro tables: flat rows, min-width macro columns, right-aligned numbers.
 
-When adding UI, check `docs/DESIGN-SYSTEM.md` and match existing ingredients database / template browser patterns.
+7. **Modals** — Save = `mod-cta`; destructive footer = `mod-warning` + confirm. Ingredient form: **Macros are per [amount][g|ml]**.
+
+8. **Colors** — Destructive: `var(--text-error)`. Use Obsidian theme variables, not hard-coded hex.
+
+9. **Pre-1.0 / research** — Delete dead code; reconsider prior agent decisions; see `.cursor/rules/research-vibecode.mdc` and `.cursor/skills/vibecoder/SKILL.md`.
+
+When adding UI, check `docs/DESIGN-SYSTEM.md` and match existing ingredients database / Today view patterns.

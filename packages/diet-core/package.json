@@ -1,0 +1,18 @@
+{
+  "name": "@diet-tracker/core",
+  "version": "0.1.0",
+  "description": "Shared diet tracker domain logic (CSV, macros, logging, inventory)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "license": "MIT"
+}

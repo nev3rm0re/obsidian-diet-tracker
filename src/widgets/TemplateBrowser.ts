@@ -3,20 +3,20 @@ import type DietTrackerPlugin from "../../main";
 import {
 	type MealTemplate, type MealTemplatesData, type MealPart,
 	parseMealTemplates, formatMealTemplates, createMealTemplate, createMealPart, generateId
-} from "../utils/meals-json";
-import { parseIngredientsCSV, type Ingredient } from "../utils/ingredients-csv";
-import { parseIngredientServingsCSV, type IngredientServingRow } from "../utils/ingredient-servings-csv";
-import { migrateLegacyServings } from "../utils/ingredient-serving-resolver";
-import { getDefaultUnitForIngredient, mountPartUnitControls } from "../utils/part-unit-control";
+} from "@diet-tracker/core";
+import { parseIngredientsCSV, type Ingredient } from "@diet-tracker/core";
+import { parseIngredientServingsCSV, type IngredientServingRow } from "@diet-tracker/core";
+import { migrateLegacyServings } from "@diet-tracker/core";
+import { getDefaultUnitForIngredient, mountPartUnitControls } from "@diet-tracker/core";
 import {
 	calculatePartMacros, formatMacroValue,
 	emptyMacros, addMacros, type Macros
-} from "../utils/macro-calculator";
-import { setupInlineIngredientPicker } from "./meal-planner-modals";
+} from "@diet-tracker/core";
+import { mountServingsInput, readServingsInput, setupInlineIngredientPicker } from "./meal-planner-modals";
 
 export interface TemplateBrowserOptions {
 	/** When set, show "Add to plan" on each template */
-	onPick?: (template: MealTemplate) => void | Promise<void>;
+	onPick?: (template: MealTemplate, servings: number) => void | Promise<void>;
 	/** When false, omit the in-widget h1 (use shell page title in ItemView). Default true. */
 	showPageTitle?: boolean;
 }
@@ -264,8 +264,17 @@ export class TemplateBrowser {
 
 		const titleActions = titleRow.createEl("div", { cls: "template-title-actions" });
 		if (this.options.onPick) {
-			titleActions.createEl("button", { cls: "action-btn primary template-add-btn", text: "Add to plan" })
-				.addEventListener("click", () => this.options.onPick?.(template));
+			const pickRow = titleActions.createEl("div", { cls: "template-pick-row" });
+			const servingsInput = mountServingsInput(pickRow, { label: "Count", inputCls: "servings-input servings-input--compact" });
+			pickRow.createEl("button", { cls: "action-btn primary template-add-btn", text: "Add to plan" })
+				.addEventListener("click", async () => {
+					const servings = readServingsInput(servingsInput);
+					if (servings === null) {
+						new Notice("Enter a valid count (positive number)");
+						return;
+					}
+					await this.options.onPick?.(template, servings);
+				});
 		}
 
 		const editBtn = titleActions.createEl("button", {
@@ -317,13 +326,16 @@ export class TemplateBrowser {
 
 		const addRow = partsSection.createEl("div", { cls: "template-editor-add-row" });
 		const pickerWrap = addRow.createEl("div", { cls: "inline-ingredient-picker" });
-		setupInlineIngredientPicker(pickerWrap, this.ingredients, (ing) => {
-			this.draftParts.push(createMealPart(
-				ing.ingredient,
-				1,
-				getDefaultUnitForIngredient(ing, this.ingredientServings)
-			));
-			this.renderContent();
+		setupInlineIngredientPicker(pickerWrap, {
+			ingredients: this.ingredients,
+			onSelect: (ing) => {
+				this.draftParts.push(createMealPart(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings)
+				));
+				this.renderContent();
+			},
 		});
 
 		const actions = panel.createEl("div", { cls: "template-editor-actions" });
@@ -527,8 +539,8 @@ export class TemplateBrowserModal extends Modal {
 		this.browser = new TemplateBrowser(contentEl, this.plugin, {
 			...this.options,
 			onPick: this.options.onPick
-				? async (template) => {
-					await this.options.onPick!(template);
+				? async (template, servings) => {
+					await this.options.onPick!(template, servings);
 					this.close();
 				}
 				: undefined

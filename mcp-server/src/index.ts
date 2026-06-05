@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -9,50 +7,146 @@ import {
 	ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import * as fs from "fs/promises";
+import { readFileSync } from "fs";
 import * as path from "path";
 
-import type { 
-	DayPlan, DayType, Ingredient, MealPart, MealSlot, SlotEntry,
-	TargetPhase, WeightEntry, MacroTargets 
-} from "./utils/types.js";
+import type {
+	DayPlan,
+	DayType,
+	Ingredient,
+	MealPart,
+	MealSlot,
+	SlotEntry,
+	TargetPhase,
+	WeightEntry,
+	MacroTargets,
+	InventoryLot,
+	IngredientServingRow,
+	DailySpineConfig,
+	InventorySortMode,
+} from "@diet-tracker/core";
 import {
-	parseIngredientsCSV, formatIngredientsCSV,
-	parseDayPlan, formatDayPlan,
-	parseTargetsCSV, formatTargetsCSV, findActiveTargets, findActivePhase,
-	parseWeightsCSV, formatWeightsCSV,
-	parseInventoryCSV, formatInventoryCSV,
-} from "./utils/parsers.js";
-import {
+	parseIngredientsCSV,
+	formatIngredientsCSV,
+	parseDayPlan,
+	formatDayPlan,
+	parseTargetsCSV,
+	formatTargetsCSV,
+	findActiveTargets,
+	findActivePhaseRow,
+	parseWeightCSV,
+	formatWeightCSV,
 	parseInventoryLotsCSV,
 	formatInventoryLotsCSV,
 	generateLotId,
 	computeUrgency,
-	getExpiringLots,
-	type InventoryLot,
-	type LotState
-} from "./utils/inventory-lots-csv.js";
-import {
-	calculatePartMacros, calculateEntryMacros, calculateMealMacros, calculateSlotMacros,
-	calculateDayTotals, formatMacros, emptyMacros
-} from "./utils/calculator.js";
-import {
-	createMealSlot, createSlotEntry, entryFromIngredient, generateId
-} from "./utils/meals-migration.js";
-import {
-	applyLogEntry, applyLogAllRemainingInSlot, moveEntry
-} from "./utils/log-entry.js";
-import { buildDayPlanDetail } from "./utils/day-plan-detail.js";
-import { buildCoachContext } from "./utils/coach-context.js";
+	calculatePartMacros,
+	calculateEntryMacros,
+	calculateSlotMacros,
+	calculateDayTotals,
+	formatMacros,
+	emptyMacros,
+	addMacros,
+	createMealSlot,
+	createSlotEntry,
+	entryFromIngredient,
+	generateId,
+	applyLogEntry,
+	applyLogAllRemainingInSlot,
+	moveEntry,
+	buildDayPlanDetail,
+	buildCoachContext,
+	parseIngredientServingsCSV,
+	DEFAULT_DAILY_SPINE,
+	parseShoppingListCSV,
+	formatShoppingListCSV,
+	mergeShoppingListItem,
+	parseRestockLogCSV,
+	formatRestockLogCSV,
+	parseDayPlanPresets,
+	formatDayPlanPresets,
+	applyDayPlanPreset,
+	parseMealTemplates,
+	buildInventoryOverview,
+	buildShoppingListFromPlans,
+	mergeShoppingListItems,
+	restockFromShoppingItem,
+	buildPeriodReport,
+	buildMacroContributors,
+	previewEntryInventoryChanges,
+	previewSlotInventoryChanges,
+	formatInventoryChange,
+	listDatesInclusive,
+} from "@diet-tracker/core";
 
 // Configuration from environment
 const VAULT_PATH = process.env.VAULT_PATH || process.env.HOME + "/Obsidian";
 const PLUGIN_DATA_PATH = process.env.PLUGIN_DATA_PATH;
-const INGREDIENTS_PATH = process.env.INGREDIENTS_PATH || "Persona/Diet/ingredients.csv";
-const MEALS_BASE_PATH = process.env.MEALS_BASE_PATH || "Persona/Diet/days";
-const TARGETS_PATH = process.env.TARGETS_PATH || "Persona/Diet/targets.csv";
-const WEIGHTS_PATH = process.env.WEIGHTS_PATH || "Persona/Diet/weights.csv";
-const INVENTORY_PATH = process.env.INVENTORY_PATH || "Persona/Diet/inventory.csv";
-const INVENTORY_LOTS_PATH = process.env.INVENTORY_LOTS_PATH || "Persona/Diet/inventory-lots.csv";
+
+interface VaultPaths {
+	ingredientsFilePath: string;
+	ingredientServingsFilePath: string;
+	mealsBasePath: string;
+	targetsFilePath: string;
+	weightsFilePath: string;
+	inventoryLotsFilePath: string;
+	shoppingListFilePath: string;
+	restockLogFilePath: string;
+	dayPlanPresetsFilePath: string;
+	mealTemplatesPath: string;
+}
+
+function resolveVaultPaths(): VaultPaths {
+	const defaults: VaultPaths = {
+		ingredientsFilePath: process.env.INGREDIENTS_PATH || "Persona/Diet/ingredients.csv",
+		ingredientServingsFilePath:
+			process.env.INGREDIENT_SERVINGS_PATH || "Persona/Diet/ingredient-servings.csv",
+		mealsBasePath: process.env.MEALS_BASE_PATH || "Persona/Diet/days",
+		targetsFilePath: process.env.TARGETS_PATH || "Persona/Diet/targets.csv",
+		weightsFilePath: process.env.WEIGHTS_PATH || "Persona/Diet/weights.csv",
+		inventoryLotsFilePath: process.env.INVENTORY_LOTS_PATH || "Persona/Diet/inventory-lots.csv",
+		shoppingListFilePath: process.env.SHOPPING_LIST_PATH || "Persona/Diet/shopping-list.csv",
+		restockLogFilePath: process.env.RESTOCK_LOG_PATH || "Persona/Diet/restock-log.csv",
+		dayPlanPresetsFilePath: process.env.DAY_PLAN_PRESETS_PATH || "Persona/Diet/day-plan-presets.json",
+		mealTemplatesPath: process.env.MEAL_TEMPLATES_PATH || "Persona/Diet/meal-templates.json",
+	};
+
+	const dataPath =
+		PLUGIN_DATA_PATH ??
+		path.join(VAULT_PATH, ".obsidian/plugins/diet-tracker/data.json");
+
+	try {
+		const raw = readFileSync(dataPath, "utf-8");
+		const data = JSON.parse(raw) as Partial<VaultPaths>;
+		return {
+			ingredientsFilePath: data.ingredientsFilePath ?? defaults.ingredientsFilePath,
+			ingredientServingsFilePath:
+				data.ingredientServingsFilePath ?? defaults.ingredientServingsFilePath,
+			mealsBasePath: data.mealsBasePath ?? defaults.mealsBasePath,
+			targetsFilePath: data.targetsFilePath ?? defaults.targetsFilePath,
+			weightsFilePath: data.weightsFilePath ?? defaults.weightsFilePath,
+			inventoryLotsFilePath: data.inventoryLotsFilePath ?? defaults.inventoryLotsFilePath,
+			shoppingListFilePath: data.shoppingListFilePath ?? defaults.shoppingListFilePath,
+			restockLogFilePath: data.restockLogFilePath ?? defaults.restockLogFilePath,
+			dayPlanPresetsFilePath: data.dayPlanPresetsFilePath ?? defaults.dayPlanPresetsFilePath,
+			mealTemplatesPath: data.mealTemplatesPath ?? defaults.mealTemplatesPath,
+		};
+	} catch {
+		return defaults;
+	}
+}
+
+const PATHS = resolveVaultPaths();
+const INGREDIENTS_PATH = PATHS.ingredientsFilePath;
+const INGREDIENT_SERVINGS_PATH = PATHS.ingredientServingsFilePath;
+const MEALS_BASE_PATH = PATHS.mealsBasePath;
+const TARGETS_PATH = PATHS.targetsFilePath;
+const WEIGHTS_PATH = PATHS.weightsFilePath;
+const INVENTORY_LOTS_PATH = PATHS.inventoryLotsFilePath;
+const SHOPPING_LIST_PATH = PATHS.shoppingListFilePath;
+const RESTOCK_LOG_PATH = PATHS.restockLogFilePath;
+const DAY_PLAN_PRESETS_PATH = PATHS.dayPlanPresetsFilePath;
+const MEAL_TEMPLATES_PATH = PATHS.mealTemplatesPath;
 
 function getFullPath(relativePath: string): string {
 	return path.join(VAULT_PATH, relativePath);
@@ -77,6 +171,55 @@ async function loadIngredients(): Promise<Ingredient[]> {
 	return content ? parseIngredientsCSV(content) : [];
 }
 
+async function loadIngredientServings(): Promise<IngredientServingRow[]> {
+	const content = await readFile(INGREDIENT_SERVINGS_PATH);
+	return content ? parseIngredientServingsCSV(content) : [];
+}
+
+function formatServingRowsForApi(
+	rows: IngredientServingRow[],
+	filter?: string
+): Array<{
+	ingredient: string;
+	servingId: string;
+	label: string;
+	amount: number;
+	baseUnit: string;
+	isDefault: boolean;
+}> {
+	const needle = filter?.toLowerCase();
+	const filtered = needle
+		? rows.filter(r => r.ingredient.toLowerCase().includes(needle))
+		: rows;
+
+	return filtered.map(r => ({
+		ingredient: r.ingredient,
+		servingId: r.serving_id,
+		label: r.label,
+		amount: r.amount,
+		baseUnit: r.base_unit,
+		isDefault: r.is_default,
+	}));
+}
+
+async function loadDailySpine(): Promise<DailySpineConfig> {
+	const dataPath =
+		PLUGIN_DATA_PATH ??
+		path.join(VAULT_PATH, ".obsidian/plugins/diet-tracker/data.json");
+
+	try {
+		const raw = await fs.readFile(dataPath, "utf-8");
+		const parsed = JSON.parse(raw) as { dailySpine?: DailySpineConfig };
+		if (parsed.dailySpine?.items?.length) {
+			return parsed.dailySpine;
+		}
+	} catch {
+		// fall through
+	}
+
+	return DEFAULT_DAILY_SPINE;
+}
+
 async function loadTargetPhases(): Promise<TargetPhase[]> {
 	const content = await readFile(TARGETS_PATH);
 	return content ? parseTargetsCSV(content) : [];
@@ -84,7 +227,7 @@ async function loadTargetPhases(): Promise<TargetPhase[]> {
 
 async function loadWeights(): Promise<WeightEntry[]> {
 	const content = await readFile(WEIGHTS_PATH);
-	return content ? parseWeightsCSV(content) : [];
+	return content ? parseWeightCSV(content) : [];
 }
 
 async function loadInventoryLots(): Promise<InventoryLot[]> {
@@ -94,6 +237,72 @@ async function loadInventoryLots(): Promise<InventoryLot[]> {
 
 async function saveInventoryLots(lots: InventoryLot[]): Promise<void> {
 	await writeFile(INVENTORY_LOTS_PATH, formatInventoryLotsCSV(lots));
+}
+
+async function loadShoppingList() {
+	const content = await readFile(SHOPPING_LIST_PATH);
+	return content ? parseShoppingListCSV(content) : [];
+}
+
+async function saveShoppingList(items: Awaited<ReturnType<typeof loadShoppingList>>): Promise<void> {
+	await writeFile(SHOPPING_LIST_PATH, formatShoppingListCSV(items));
+}
+
+async function loadRestockLog() {
+	const content = await readFile(RESTOCK_LOG_PATH);
+	return content ? parseRestockLogCSV(content) : [];
+}
+
+async function saveRestockLog(entries: Awaited<ReturnType<typeof loadRestockLog>>): Promise<void> {
+	await writeFile(RESTOCK_LOG_PATH, formatRestockLogCSV(entries));
+}
+
+async function loadDayPlanPresets() {
+	const content = await readFile(DAY_PLAN_PRESETS_PATH);
+	return content ? parseDayPlanPresets(content) : { presets: [] };
+}
+
+async function saveDayPlanPresets(data: Awaited<ReturnType<typeof loadDayPlanPresets>>): Promise<void> {
+	await writeFile(DAY_PLAN_PRESETS_PATH, formatDayPlanPresets(data));
+}
+
+async function loadMealTemplates() {
+	const content = await readFile(MEAL_TEMPLATES_PATH);
+	return content ? parseMealTemplates(content) : { templates: [] };
+}
+
+async function loadPlansByDateRange(start: string, end: string): Promise<Map<string, DayPlan | null>> {
+	const plans = new Map<string, DayPlan | null>();
+	for (const date of listDatesInclusive(start, end)) {
+		const content = await readFile(`${MEALS_BASE_PATH}/${date}.json`);
+		plans.set(date, content ? parseDayPlan(content) : null);
+	}
+	return plans;
+}
+
+function resolveLogTime(slot: MealSlot | undefined, time?: string): string {
+	if (time) return time;
+	const planned = slot?.plannedTime?.replace(/^~/, "").trim();
+	if (planned) return planned;
+	return new Date().toTimeString().slice(0, 5);
+}
+
+function filterRemindDueLots(lots: InventoryLot[], today = getDateString()): InventoryLot[] {
+	return lots.filter(l => l.remind_on && l.remind_on <= today && (l.quantity ?? 0) > 0);
+}
+
+function emptyLotFields(): Pick<
+	InventoryLot,
+	"state" | "expiry_date" | "opened_date" | "days_after_open" | "pack_size" | "skip_use_first"
+> {
+	return {
+		state: "closed",
+		expiry_date: "",
+		opened_date: "",
+		days_after_open: null,
+		pack_size: null,
+		skip_use_first: false,
+	};
 }
 
 function findSlotByName(plan: DayPlan, slotName: string): MealSlot | undefined {
@@ -148,12 +357,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "add_meal_slot",
-			description: "Add a new meal slot (e.g., Breakfast, Lunch) to a day's plan",
+			description: "Add a new meal time (e.g., Breakfast, Lunch) to a day's plan",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					name: { type: "string", description: "Slot name (e.g., 'Breakfast', 'Lunch')" },
+					name: { type: "string", description: "Meal time name (e.g., 'Breakfast', 'Lunch')" },
 					plannedTime: { type: "string", description: "Planned time (e.g., '08:30')" }
 				},
 				required: ["name"]
@@ -161,12 +370,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "add_meal_to_slot",
-			description: "Add a meal with ingredients to a slot. Calculates macros automatically from ingredients database.",
+			description: "Add a meal with ingredients to a meal time. Calculates macros automatically from ingredients database.",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot to add meal to" },
+					slotName: { type: "string", description: "Name of the meal time to add meal to" },
 					mealName: { type: "string", description: "Name for the meal" },
 					parts: {
 						type: "array",
@@ -187,21 +396,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "log_meal_slot",
-			description: "Log all remaining entries in a planned slot (alias for logging everything at once). Uses 30-minute merge rule.",
+			description: "Log all remaining entries in a planned meal time (alias for logging everything at once). Uses 30-minute merge rule.",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot to log" },
-					slotId: { type: "string", description: "Slot ID (alternative to slotName)" },
-					time: { type: "string", description: "Time eaten (e.g., '12:30'). Defaults to current time." },
+					slotName: { type: "string", description: "Name of the meal time to log" },
+					slotId: { type: "string", description: "Meal time ID (alternative to slotName)" },
+					time: { type: "string", description: "Time eaten (e.g., '12:30'). Defaults to meal time plannedTime, then current time." },
 					updateInventory: { type: "boolean", description: "Deduct from inventory lots (default true)" }
 				}
 			}
 		},
 		{
 			name: "add_ingredient_to_slot",
-			description: "Add a single-ingredient entry to a planned slot",
+			description: "Add a single-ingredient entry to a planned meal time",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -218,7 +427,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "log_entry",
-			description: "Log partial or full quantity from a planned entry. Merges into a log slot within 30 minutes of loggedAt.",
+			description: "Log partial or full quantity from a planned entry. Merges into a logged meal time within 30 minutes of loggedAt.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -229,14 +438,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 					entryName: { type: "string" },
 					partIndex: { type: "number", description: "For meal entries, log a specific part" },
 					quantity: { type: "number", description: "Amount to log (defaults to remaining)" },
-					time: { type: "string" },
+					time: { type: "string", description: "Time eaten. Defaults to meal time plannedTime, then current time." },
 					updateInventory: { type: "boolean" }
 				}
 			}
 		},
 		{
 			name: "move_entry",
-			description: "Move a planned entry to another planned slot or a new slot",
+			description: "Move a planned entry to another planned meal time or a new meal time",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -247,19 +456,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 					entryName: { type: "string" },
 					toSlotId: { type: "string" },
 					toSlotName: { type: "string" },
-					newSlotName: { type: "string", description: "Create new slot with this name" }
+					newSlotName: { type: "string", description: "Create new meal time with this name" }
 				}
 			}
 		},
 		{
 			name: "update_slot",
-			description: "Rename a slot or change its planned/logged time",
+			description: "Rename a meal time or change its planned/logged time",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string" },
 					slotId: { type: "string" },
-					slotName: { type: "string", description: "Find slot by name" },
+					slotName: { type: "string", description: "Find meal time by name" },
 					newName: { type: "string" },
 					plannedTime: { type: "string" },
 					loggedAt: { type: "string" }
@@ -273,7 +482,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot containing the meal" },
+					slotName: { type: "string", description: "Name of the meal time containing the meal" },
 					mealName: { type: "string", description: "Name of the meal to update" },
 					newParts: {
 						type: "array",
@@ -299,7 +508,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot" },
+					slotName: { type: "string", description: "Name of the meal time" },
 					mealName: { type: "string", description: "Name of the meal" },
 					ingredient: { type: "string", description: "Ingredient name to update" },
 					quantity: { type: "number", description: "New quantity" },
@@ -315,7 +524,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot" },
+					slotName: { type: "string", description: "Name of the meal time" },
 					mealName: { type: "string", description: "Name of the meal" },
 					ingredient: { type: "string", description: "Ingredient name to remove" }
 				},
@@ -324,12 +533,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "delete_meal",
-			description: "Delete a meal from a slot",
+			description: "Delete a meal from a meal time",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot" },
+					slotName: { type: "string", description: "Name of the meal time" },
 					mealName: { type: "string", description: "Name of the meal to delete" }
 				},
 				required: ["slotName", "mealName"]
@@ -337,12 +546,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "delete_slot",
-			description: "Delete an entire meal slot from a day",
+			description: "Delete an entire meal time from a day",
 			inputSchema: {
 				type: "object",
 				properties: {
 					date: { type: "string", description: "Date in YYYY-MM-DD format" },
-					slotName: { type: "string", description: "Name of the slot to delete" }
+					slotName: { type: "string", description: "Name of the meal time to delete" }
 				},
 				required: ["slotName"]
 			}
@@ -354,6 +563,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				type: "object",
 				properties: {
 					search: { type: "string", description: "Optional search term to filter ingredients" }
+				}
+			}
+		},
+		{
+			name: "get_ingredient_servings",
+			description: "List log units (servings) for ingredients — e.g. slice, can, scoop, 100g. Each maps quantity to grams or milliliters for macro calculation. Use when interpreting or building part.unit on meals.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					ingredient: { type: "string", description: "Optional filter by ingredient id or substring" }
 				}
 			}
 		},
@@ -529,13 +748,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		},
 		{
 			name: "get_inventory_lots",
-			description: "Get inventory lots from inventory-lots.csv. Call without filters for the full on-hand list. expiring_only returns dated expiry + open/leftover packs (use-first items); it is NOT the full inventory.",
+			description: "Get inventory lots from inventory-lots.csv. Call without filters for the full on-hand list. remind_due returns lots with remind_on date on or before today.",
 			inputSchema: {
 				type: "object",
 				properties: {
 					ingredient_id: { type: "string", description: "Filter by ingredient ID" },
-					expiring_only: { type: "boolean", description: "Only lots expiring within 3 days or open/leftover packs" },
+					remind_due: { type: "boolean", description: "Only lots with remind_on on or before today" },
 					in_stock_only: { type: "boolean", description: "Exclude lots with quantity 0 (default true when omitted)" }
+				}
+			}
+		},
+		{
+			name: "get_inventory_overview",
+			description: "Inventory dashboard: in-stock lots plus common missing items (used or planned in recent days).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					sort: { type: "string", enum: ["frequency", "macro", "upcoming"], description: "Sort mode (default frequency)" },
+					days: { type: "number", description: "Lookback/lookahead window in days (default 7)" }
 				}
 			}
 		},
@@ -546,18 +776,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				type: "object",
 				properties: {
 					ingredient_id: { type: "string", description: "Ingredient ID from ingredients database" },
-					label: { type: "string", description: "Human-readable label" },
-					state: { type: "string", enum: ["closed", "open", "leftover"] },
 					quantity: { type: "number" },
 					unit: { type: "string" },
-					expiry_date: { type: "string", description: "YYYY-MM-DD" },
-					opened_date: { type: "string", description: "YYYY-MM-DD" },
-					days_after_open: { type: "number" },
-					pack_size: { type: "number", description: "Original pack size when opened (e.g. 400 for 400g jar)" },
-					skip_use_first: { type: "boolean", description: "Exclude from Use First list (long shelf life)" },
-					notes: { type: "string" }
+					label: { type: "string", description: "Human-readable label (defaults from ingredient id)" },
+					notes: { type: "string" },
+					remind_on: { type: "string", description: "YYYY-MM-DD reminder for fractional/open lots" }
 				},
-				required: ["ingredient_id", "label"]
+				required: ["ingredient_id", "quantity", "unit"]
 			}
 		},
 		{
@@ -568,18 +793,124 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 				properties: {
 					id: { type: "string", description: "Lot ID" },
 					ingredient_id: { type: "string" },
-					label: { type: "string" },
-					state: { type: "string", enum: ["closed", "open", "leftover"] },
 					quantity: { type: "number" },
 					unit: { type: "string" },
-					expiry_date: { type: "string" },
-					opened_date: { type: "string" },
-					days_after_open: { type: "number" },
-					pack_size: { type: "number", description: "Original pack size when opened (e.g. 400 for 400g jar)" },
-					skip_use_first: { type: "boolean", description: "Exclude from Use First list" },
-					notes: { type: "string" }
+					label: { type: "string" },
+					notes: { type: "string" },
+					remind_on: { type: "string", description: "YYYY-MM-DD" }
 				},
 				required: ["id"]
+			}
+		},
+		{
+			name: "delete_inventory_lot",
+			description: "Delete an inventory lot by ID",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string", description: "Lot ID" }
+				},
+				required: ["id"]
+			}
+		},
+		{
+			name: "preview_log_inventory",
+			description: "Preview inventory deductions for logging a meal time entry or whole slot (no writes).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					date: { type: "string", description: "Date in YYYY-MM-DD format" },
+					slotId: { type: "string" },
+					slotName: { type: "string" },
+					entryId: { type: "string", description: "Omit to preview all remaining entries in the slot" },
+					entryName: { type: "string" },
+					partIndex: { type: "number" },
+					quantity: { type: "number", description: "Amount to log (defaults to remaining)" }
+				}
+			}
+		},
+		{
+			name: "get_shopping_list",
+			description: "Get current shopping list items",
+			inputSchema: { type: "object", properties: {} }
+		},
+		{
+			name: "add_to_shopping_list",
+			description: "Add or merge quantity for an ingredient on the shopping list",
+			inputSchema: {
+				type: "object",
+				properties: {
+					ingredient_id: { type: "string" },
+					quantity: { type: "number" },
+					unit: { type: "string" },
+					notes: { type: "string" }
+				},
+				required: ["ingredient_id", "quantity", "unit"]
+			}
+		},
+		{
+			name: "remove_shopping_list_item",
+			description: "Remove an item from the shopping list by id",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" }
+				},
+				required: ["id"]
+			}
+		},
+		{
+			name: "restock_from_shopping",
+			description: "Move a shopping list item into inventory (merges same ingredient+unit lots)",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string", description: "Shopping list item id" },
+					label: { type: "string", description: "Optional lot label override" }
+				},
+				required: ["id"]
+			}
+		},
+		{
+			name: "generate_shopping_list_from_plans",
+			description: "Build shopping list items from planned meals in a date range and merge into the list",
+			inputSchema: {
+				type: "object",
+				properties: {
+					start: { type: "string", description: "Start date YYYY-MM-DD" },
+					end: { type: "string", description: "End date YYYY-MM-DD" }
+				},
+				required: ["start", "end"]
+			}
+		},
+		{
+			name: "get_day_plan_presets",
+			description: "List day plan presets (rest day, training day templates, etc.)",
+			inputSchema: { type: "object", properties: {} }
+		},
+		{
+			name: "apply_day_plan_preset",
+			description: "Apply a day plan preset to a date (inserts planned meal times)",
+			inputSchema: {
+				type: "object",
+				properties: {
+					date: { type: "string", description: "Date YYYY-MM-DD" },
+					presetId: { type: "string" },
+					replaceExisting: { type: "boolean", description: "Remove existing planned slots first (keeps logged)" }
+				},
+				required: ["date", "presetId"]
+			}
+		},
+		{
+			name: "get_period_report",
+			description: "Period report: daily eaten macros, weight trend, ingredient usage, macro contributors",
+			inputSchema: {
+				type: "object",
+				properties: {
+					start: { type: "string", description: "Start date YYYY-MM-DD" },
+					end: { type: "string", description: "End date YYYY-MM-DD" }
+				},
+				required: ["start", "end"]
 			}
 		},
 		{
@@ -608,14 +939,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const planPath = `${MEALS_BASE_PATH}/${date}.json`;
 				const content = await readFile(planPath);
 				const plan = content ? parseDayPlan(content) : null;
-				const ingredients = await loadIngredients();
-				const phases = await loadTargetPhases();
-				
 				if (!plan) {
 					return { content: [{ type: "text", text: JSON.stringify({ date, message: "No meal plan for this date", slots: [] }) }] };
 				}
 
-				const result = buildDayPlanDetail(plan, ingredients, phases);
+				const [ingredients, servingRows, phases] = await Promise.all([
+					loadIngredients(),
+					loadIngredientServings(),
+					loadTargetPhases(),
+				]);
+
+				const result = buildDayPlanDetail(plan, ingredients, phases, servingRows);
 				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
 			}
 
@@ -625,13 +959,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const result = await buildCoachContext({
 					anchorDate,
 					historyDays,
-					vaultPath: VAULT_PATH,
-					pluginDataPath: PLUGIN_DATA_PATH,
 					mealsBasePath: MEALS_BASE_PATH,
 					readFile,
 					loadIngredients,
+					loadIngredientServings,
 					loadTargetPhases,
-					loadWeights
+					loadWeights,
+					loadDailySpine,
 				});
 				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
 			}
@@ -654,7 +988,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				plan.slots.push(newSlot);
 				await writeFile(planPath, formatDayPlan(plan));
 
-				return { content: [{ type: "text", text: `Added slot "${slotName}" to ${date} (id: ${newSlot.id})` }] };
+				return { content: [{ type: "text", text: `Added meal time "${slotName}" to ${date} (id: ${newSlot.id})` }] };
 			}
 
 			case "add_meal_to_slot": {
@@ -673,11 +1007,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				let slot = slotName ? findSlotByName(plan, slotName) : undefined;
 				if (!slot) {
-					slot = createMealSlot(slotName || "New slot");
+					slot = createMealSlot(slotName || "New meal time");
 					plan.slots.push(slot);
 				}
 
 				const ingredients = await loadIngredients();
+				const servingRows = await loadIngredientServings();
 				const entry = createSlotEntry(
 					"meal",
 					mealName,
@@ -687,7 +1022,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				slot.entries.push(entry);
 				await writeFile(planPath, formatDayPlan(plan));
 
-				const entryMacros = calculateEntryMacros(entry, ingredients);
+				const entryMacros = calculateEntryMacros(entry, ingredients, servingRows);
 				return { 
 					content: [{ 
 						type: "text", 
@@ -712,7 +1047,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				let slot = slotId ? findSlotById(plan, slotId) : slotName ? findSlotByName(plan, slotName) : undefined;
 				if (!slot) {
-					slot = createMealSlot(slotName || "New slot");
+					slot = createMealSlot(slotName || "New meal time");
 					plan.slots.push(slot);
 				}
 
@@ -725,7 +1060,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 			case "log_entry": {
 				const date = (args?.date as string) || getDateString();
-				const time = (args?.time as string) || new Date().toTimeString().slice(0, 5);
 				const updateInventory = args?.updateInventory !== false;
 				const loaded = await loadDayPlan(date);
 				if (!loaded) return { content: [{ type: "text", text: `No meal plan found for ${date}` }] };
@@ -734,8 +1068,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const slotId = args?.slotId as string;
 				const slotName = args?.slotName as string;
 				const slot = slotId ? findSlotById(plan, slotId) : slotName ? findSlotByName(plan, slotName) : undefined;
+				const time = resolveLogTime(slot, args?.time as string | undefined);
 				if (!slot || slot.status !== "planned") {
-					return { content: [{ type: "text", text: "Planned slot not found" }] };
+					return { content: [{ type: "text", text: "Planned meal time not found" }] };
 				}
 
 				const entryId = args?.entryId as string;
@@ -777,7 +1112,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const fromSlotId = args?.fromSlotId as string;
 				const fromSlotName = args?.fromSlotName as string;
 				const fromSlot = fromSlotId ? findSlotById(plan, fromSlotId) : fromSlotName ? findSlotByName(plan, fromSlotName) : undefined;
-				if (!fromSlot) return { content: [{ type: "text", text: "Source slot not found" }] };
+				if (!fromSlot) return { content: [{ type: "text", text: "Source meal time not found" }] };
 
 				const entryId = args?.entryId as string;
 				const entryName = args?.entryName as string;
@@ -792,7 +1127,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				else if (toSlotId) target = toSlotId;
 				else if (toSlotName) {
 					const toSlot = findSlotByName(plan, toSlotName);
-					if (!toSlot) return { content: [{ type: "text", text: `Target slot "${toSlotName}" not found` }] };
+					if (!toSlot) return { content: [{ type: "text", text: `Target meal time "${toSlotName}" not found` }] };
 					target = toSlot.id;
 				} else {
 					return { content: [{ type: "text", text: "Specify toSlotId, toSlotName, or newSlotName" }] };
@@ -812,21 +1147,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const slotId = args?.slotId as string;
 				const slotName = args?.slotName as string;
 				const slot = slotId ? findSlotById(plan, slotId) : slotName ? findSlotByName(plan, slotName) : undefined;
-				if (!slot) return { content: [{ type: "text", text: "Slot not found" }] };
+				if (!slot) return { content: [{ type: "text", text: "Meal time not found" }] };
 
 				if (args?.newName) slot.name = args.newName as string;
 				if (args?.plannedTime !== undefined) slot.plannedTime = args.plannedTime as string;
 				if (args?.loggedAt !== undefined) slot.loggedAt = args.loggedAt as string;
 
 				await saveDayPlan(planPath, plan);
-				return { content: [{ type: "text", text: `Updated slot "${slot.name}"` }] };
+				return { content: [{ type: "text", text: `Updated meal time "${slot.name}"` }] };
 			}
 
 			case "log_meal_slot": {
 				const date = (args?.date as string) || getDateString();
 				const slotName = args?.slotName as string;
 				const slotId = args?.slotId as string;
-				const time = (args?.time as string) || new Date().toTimeString().slice(0, 5);
 				const updateInventory = args?.updateInventory !== false;
 
 				const loaded = await loadDayPlan(date);
@@ -834,8 +1168,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const { plan, planPath } = loaded;
 				const slot = slotId ? findSlotById(plan, slotId) : slotName ? findSlotByName(plan, slotName) : undefined;
+				const time = resolveLogTime(slot, args?.time as string | undefined);
 				if (!slot || slot.status !== "planned") {
-					return { content: [{ type: "text", text: "Planned slot not found" }] };
+					return { content: [{ type: "text", text: "Planned meal time not found" }] };
 				}
 
 				const ingredients = await loadIngredients();
@@ -863,10 +1198,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const { plan, planPath } = loaded;
 				const slot = findSlotByName(plan, slotName);
-				if (!slot) return { content: [{ type: "text", text: `Slot "${slotName}" not found` }] };
+				if (!slot) return { content: [{ type: "text", text: `Meal time "${slotName}" not found` }] };
 
 				const entry = findEntryInSlot(slot, mealName);
-				if (!entry) return { content: [{ type: "text", text: `Entry "${mealName}" not found in slot "${slotName}"` }] };
+				if (!entry) return { content: [{ type: "text", text: `Entry "${mealName}" not found in meal time "${slotName}"` }] };
 
 				entry.parts = newParts.map(p => ({
 					ingredient: p.ingredient,
@@ -877,7 +1212,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				await saveDayPlan(planPath, plan);
 
 				const ingredients = await loadIngredients();
-				const entryMacros = calculateEntryMacros(entry, ingredients);
+				const servingRows = await loadIngredientServings();
+				const entryMacros = calculateEntryMacros(entry, ingredients, servingRows);
 				return { 
 					content: [{ 
 						type: "text", 
@@ -899,7 +1235,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const { plan, planPath } = loaded;
 				const slot = findSlotByName(plan, slotName);
-				if (!slot) return { content: [{ type: "text", text: `Slot "${slotName}" not found` }] };
+				if (!slot) return { content: [{ type: "text", text: `Meal time "${slotName}" not found` }] };
 
 				const entry = findEntryInSlot(slot, mealName);
 				if (!entry) return { content: [{ type: "text", text: `Entry "${mealName}" not found` }] };
@@ -912,7 +1248,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				await saveDayPlan(planPath, plan);
 
 				const ingredients = await loadIngredients();
-				const partMacros = calculatePartMacros(part, ingredients);
+				const servingRows = await loadIngredientServings();
+				const partMacros = calculatePartMacros(part, ingredients, servingRows);
 				return { 
 					content: [{ 
 						type: "text", 
@@ -932,7 +1269,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const { plan, planPath } = loaded;
 				const slot = findSlotByName(plan, slotName);
-				if (!slot) return { content: [{ type: "text", text: `Slot "${slotName}" not found` }] };
+				if (!slot) return { content: [{ type: "text", text: `Meal time "${slotName}" not found` }] };
 
 				const entry = findEntryInSlot(slot, mealName);
 				if (!entry) return { content: [{ type: "text", text: `Entry "${mealName}" not found` }] };
@@ -956,7 +1293,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const { plan, planPath } = loaded;
 				const slot = findSlotByName(plan, slotName);
-				if (!slot) return { content: [{ type: "text", text: `Slot "${slotName}" not found` }] };
+				if (!slot) return { content: [{ type: "text", text: `Meal time "${slotName}" not found` }] };
 
 				const entryIndex = slot.entries.findIndex(e => e.name.toLowerCase() === mealName.toLowerCase());
 				if (entryIndex === -1) return { content: [{ type: "text", text: `Entry "${mealName}" not found` }] };
@@ -964,7 +1301,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				slot.entries.splice(entryIndex, 1);
 				await saveDayPlan(planPath, plan);
 
-				return { content: [{ type: "text", text: `Deleted entry "${mealName}" from slot "${slotName}"` }] };
+				return { content: [{ type: "text", text: `Deleted entry "${mealName}" from meal time "${slotName}"` }] };
 			}
 
 			case "delete_slot": {
@@ -981,13 +1318,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 				const slotIndex = plan.slots.findIndex(s => s.name.toLowerCase() === slotName.toLowerCase());
 				if (slotIndex === -1) {
-					return { content: [{ type: "text", text: `Slot "${slotName}" not found` }] };
+					return { content: [{ type: "text", text: `Meal time "${slotName}" not found` }] };
 				}
 
 				plan.slots.splice(slotIndex, 1);
 				await writeFile(planPath, formatDayPlan(plan));
 
-				return { content: [{ type: "text", text: `Deleted slot "${slotName}" from ${date}` }] };
+				return { content: [{ type: "text", text: `Deleted meal time "${slotName}" from ${date}` }] };
 			}
 
 			case "get_ingredients": {
@@ -1010,6 +1347,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 					}
 				}));
 
+				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+			}
+
+			case "get_ingredient_servings": {
+				const ingredient = args?.ingredient as string | undefined;
+				const servingRows = await loadIngredientServings();
+				const result = formatServingRowsForApi(servingRows, ingredient);
 				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
 			}
 
@@ -1102,22 +1446,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 			case "calculate_macros": {
 				const parts = (args?.parts as MealPart[]) || [];
-				const ingredients = await loadIngredients();
-				
+				const [ingredients, servingRows] = await Promise.all([
+					loadIngredients(),
+					loadIngredientServings(),
+				]);
+
 				let total = emptyMacros();
 				const breakdown: any[] = [];
 
 				for (const part of parts) {
 					const macros = calculatePartMacros(
-						{ ingredient: part.ingredient, quantity: part.quantity, unit: part.unit || "" }, 
-						ingredients
+						{ ingredient: part.ingredient, quantity: part.quantity, unit: part.unit || "" },
+						ingredients,
+						servingRows
 					);
 					if (macros) {
-						total.kcal += macros.kcal;
-						total.protein += macros.protein;
-						total.fat += macros.fat;
-						total.carbs += macros.carbs;
-						total.fiber += macros.fiber;
+						total = addMacros(total, macros);
 						breakdown.push({ 
 							ingredient: part.ingredient, 
 							quantity: part.quantity, 
@@ -1143,7 +1487,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 			case "get_targets": {
 				const date = (args?.date as string) || getDateString();
 				const phases = await loadTargetPhases();
-				const activePhase = findActivePhase(phases, date);
+				const activePhase = findActivePhaseRow(phases, date);
 				
 				if (!activePhase) {
 					return { content: [{ type: "text", text: JSON.stringify({ date, message: "No active target phase", phases: [] }) }] };
@@ -1248,7 +1592,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 					weights.sort((a, b) => a.date.localeCompare(b.date));
 				}
 
-				await writeFile(WEIGHTS_PATH, formatWeightsCSV(weights));
+				await writeFile(WEIGHTS_PATH, formatWeightCSV(weights));
 
 				return { content: [{ type: "text", text: `Logged weight: ${weight_kg} kg on ${date}` }] };
 			}
@@ -1294,7 +1638,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 			case "get_inventory_lots": {
 				const ingredientId = args?.ingredient_id as string | undefined;
-				const expiringOnly = args?.expiring_only as boolean | undefined;
+				const remindDue = args?.remind_due as boolean | undefined;
 				const inStockOnly = args?.in_stock_only !== false;
 				const allLots = await loadInventoryLots();
 				let lots = allLots;
@@ -1307,12 +1651,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 					lots = lots.filter(l => l.ingredient_id === ingredientId);
 				}
 
-				if (expiringOnly) {
-					const ingredients = await loadIngredients();
-					const skipIngredients = new Set(
-						ingredients.filter(i => i.skip_use_first).map(i => i.ingredient)
-					);
-					lots = getExpiringLots(lots, 100, new Date(), 3, skipIngredients);
+				if (remindDue) {
+					lots = filterRemindDueLots(lots);
 				}
 
 				const result = lots.map(lot => ({
@@ -1324,31 +1664,57 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 					count: result.length,
 					total_in_file: allLots.length,
 					in_stock_count: allLots.filter(l => (l.quantity ?? 0) > 0).length,
-					filter: expiringOnly ? "expiring_only" : ingredientId ? "ingredient_id" : "all",
-					hint: expiringOnly && result.length === 0 && allLots.length > 0
-						? "expiring_only returned no lots. Call get_inventory_lots without expiring_only for the full inventory."
-						: undefined,
+					filter: remindDue ? "remind_due" : ingredientId ? "ingredient_id" : "all",
 					lots: result
 				};
 
 				return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
 			}
 
+			case "get_inventory_overview": {
+				const sort = ((args?.sort as string) || "frequency") as InventorySortMode;
+				const days = (args?.days as number) || 7;
+				const anchorDate = getDateString();
+				const startBack = new Date(anchorDate + "T12:00:00");
+				startBack.setDate(startBack.getDate() - (days - 1));
+				const endForward = new Date(anchorDate + "T12:00:00");
+				endForward.setDate(endForward.getDate() + (days - 1));
+
+				const [lots, ingredients, servingRows, plansByDate] = await Promise.all([
+					loadInventoryLots(),
+					loadIngredients(),
+					loadIngredientServings(),
+					loadPlansByDateRange(
+						startBack.toISOString().slice(0, 10),
+						endForward.toISOString().slice(0, 10)
+					),
+				]);
+
+				const overview = buildInventoryOverview(
+					lots,
+					ingredients,
+					servingRows,
+					plansByDate,
+					anchorDate,
+					sort,
+					days
+				);
+
+				return { content: [{ type: "text", text: JSON.stringify(overview, null, 2) }] };
+			}
+
 			case "add_inventory_lot": {
 				const lots = await loadInventoryLots();
+				const ingredientId = args?.ingredient_id as string;
 				const newLot: InventoryLot = {
 					id: generateLotId(),
-					ingredient_id: args?.ingredient_id as string,
-					label: args?.label as string,
-					state: (args?.state as LotState) || "closed",
-					quantity: args?.quantity as number ?? null,
+					ingredient_id: ingredientId,
+					label: (args?.label as string) || ingredientId.replace(/_/g, " "),
+					quantity: args?.quantity as number,
 					unit: (args?.unit as string) || "",
-					expiry_date: (args?.expiry_date as string) || "",
-					opened_date: (args?.opened_date as string) || "",
-					days_after_open: args?.days_after_open as number ?? null,
-					pack_size: args?.pack_size as number ?? null,
-					skip_use_first: args?.skip_use_first === true,
-					notes: (args?.notes as string) || ""
+					notes: (args?.notes as string) || "",
+					remind_on: (args?.remind_on as string) || "",
+					...emptyLotFields(),
 				};
 
 				lots.push(newLot);
@@ -1369,18 +1735,220 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 				const lot = lots[index];
 				if (args?.ingredient_id !== undefined) lot.ingredient_id = args.ingredient_id as string;
 				if (args?.label !== undefined) lot.label = args.label as string;
-				if (args?.state !== undefined) lot.state = args.state as LotState;
 				if (args?.quantity !== undefined) lot.quantity = args.quantity as number;
 				if (args?.unit !== undefined) lot.unit = args.unit as string;
-				if (args?.expiry_date !== undefined) lot.expiry_date = args.expiry_date as string;
-				if (args?.opened_date !== undefined) lot.opened_date = args.opened_date as string;
-				if (args?.days_after_open !== undefined) lot.days_after_open = args.days_after_open as number;
-				if (args?.pack_size !== undefined) lot.pack_size = args.pack_size as number;
-				if (args?.skip_use_first !== undefined) lot.skip_use_first = args.skip_use_first === true;
 				if (args?.notes !== undefined) lot.notes = args.notes as string;
+				if (args?.remind_on !== undefined) lot.remind_on = args.remind_on as string;
 
 				await saveInventoryLots(lots);
 				return { content: [{ type: "text", text: `Updated lot ${lotId}` }] };
+			}
+
+			case "delete_inventory_lot": {
+				const lotId = args?.id as string;
+				const lots = await loadInventoryLots();
+				const index = lots.findIndex(l => l.id === lotId);
+				if (index === -1) {
+					return { content: [{ type: "text", text: `Lot ${lotId} not found` }] };
+				}
+				const deleted = lots.splice(index, 1)[0];
+				await saveInventoryLots(lots);
+				return { content: [{ type: "text", text: `Deleted lot ${deleted.id}: ${deleted.label}` }] };
+			}
+
+			case "preview_log_inventory": {
+				const date = (args?.date as string) || getDateString();
+				const loaded = await loadDayPlan(date);
+				if (!loaded) return { content: [{ type: "text", text: `No meal plan found for ${date}` }] };
+
+				const { plan } = loaded;
+				const slotId = args?.slotId as string;
+				const slotName = args?.slotName as string;
+				const slot = slotId ? findSlotById(plan, slotId) : slotName ? findSlotByName(plan, slotName) : undefined;
+				if (!slot || slot.status !== "planned") {
+					return { content: [{ type: "text", text: "Planned meal time not found" }] };
+				}
+
+				const [ingredients, servingRows, lots] = await Promise.all([
+					loadIngredients(),
+					loadIngredientServings(),
+					loadInventoryLots(),
+				]);
+
+				const entryId = args?.entryId as string | undefined;
+				const entryName = args?.entryName as string | undefined;
+				let changes;
+
+				if (entryId || entryName) {
+					const entry = entryId
+						? slot.entries.find(e => e.id === entryId)
+						: findEntryInSlot(slot, entryName!);
+					if (!entry) return { content: [{ type: "text", text: "Entry not found" }] };
+
+					const partIndex = args?.partIndex as number | undefined;
+					let partsOverride: MealPart[] | undefined;
+					if (partIndex !== undefined) {
+						const part = entry.parts[partIndex];
+						if (!part) return { content: [{ type: "text", text: "Part not found" }] };
+						const qty = Math.min((args?.quantity as number | undefined) ?? part.quantity, part.quantity);
+						partsOverride = [{ ...part, quantity: qty }];
+					} else if (args?.quantity !== undefined && entry.type === "ingredient") {
+						const part = entry.parts[0];
+						if (part) {
+							partsOverride = [{ ...part, quantity: Math.min(args.quantity as number, part.quantity) }];
+						}
+					}
+
+					changes = previewEntryInventoryChanges(entry, ingredients, lots, partsOverride, servingRows);
+				} else {
+					changes = previewSlotInventoryChanges(slot, ingredients, lots, servingRows);
+				}
+
+				const payload = {
+					slot: slot.name,
+					changes: changes.map(c => ({
+						...c,
+						summary: formatInventoryChange(c),
+					})),
+				};
+
+				return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
+			}
+
+			case "get_shopping_list": {
+				const items = await loadShoppingList();
+				return { content: [{ type: "text", text: JSON.stringify({ count: items.length, items }, null, 2) }] };
+			}
+
+			case "add_to_shopping_list": {
+				const ingredientId = args?.ingredient_id as string;
+				const quantity = args?.quantity as number;
+				const unit = (args?.unit as string) || "";
+				const notes = (args?.notes as string) || "";
+				const items = await loadShoppingList();
+				const updated = mergeShoppingListItem(items, ingredientId, quantity, unit, notes);
+				await saveShoppingList(updated);
+				return { content: [{ type: "text", text: `Added ${quantity} ${unit} ${ingredientId} to shopping list` }] };
+			}
+
+			case "remove_shopping_list_item": {
+				const itemId = args?.id as string;
+				const items = await loadShoppingList();
+				const index = items.findIndex(i => i.id === itemId);
+				if (index === -1) {
+					return { content: [{ type: "text", text: `Shopping item ${itemId} not found` }] };
+				}
+				const removed = items.splice(index, 1)[0];
+				await saveShoppingList(items);
+				return { content: [{ type: "text", text: `Removed ${removed.ingredient_id} from shopping list` }] };
+			}
+
+			case "restock_from_shopping": {
+				const itemId = args?.id as string;
+				const [items, lots, restockLog] = await Promise.all([
+					loadShoppingList(),
+					loadInventoryLots(),
+					loadRestockLog(),
+				]);
+				const item = items.find(i => i.id === itemId);
+				if (!item) {
+					return { content: [{ type: "text", text: `Shopping item ${itemId} not found` }] };
+				}
+
+				const result = restockFromShoppingItem(item, lots, {
+					label: args?.label as string | undefined,
+				});
+				await saveInventoryLots(result.lots);
+				await saveRestockLog([...restockLog, result.restockEntry]);
+				await saveShoppingList(items.filter(i => i.id !== itemId));
+
+				return {
+					content: [{
+						type: "text",
+						text: `Restocked ${item.quantity} ${item.unit} ${item.ingredient_id} → lot ${result.lot.id}${result.merged ? " (merged)" : ""}`,
+					}],
+				};
+			}
+
+			case "generate_shopping_list_from_plans": {
+				const start = args?.start as string;
+				const end = args?.end as string;
+				const [ingredients, servingRows, plansByDate, existing] = await Promise.all([
+					loadIngredients(),
+					loadIngredientServings(),
+					loadPlansByDateRange(start, end),
+					loadShoppingList(),
+				]);
+				const suggested = buildShoppingListFromPlans(plansByDate, start, end, ingredients, servingRows);
+				const merged = mergeShoppingListItems(existing, suggested);
+				await saveShoppingList(merged);
+				return {
+					content: [{
+						type: "text",
+						text: JSON.stringify({
+							start,
+							end,
+							suggested: suggested.length,
+							total: merged.length,
+							items: merged,
+						}, null, 2),
+					}],
+				};
+			}
+
+			case "get_day_plan_presets": {
+				const data = await loadDayPlanPresets();
+				return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+			}
+
+			case "apply_day_plan_preset": {
+				const date = args?.date as string;
+				const presetId = args?.presetId as string;
+				const replaceExisting = args?.replaceExisting === true;
+
+				const [presetsData, templates] = await Promise.all([
+					loadDayPlanPresets(),
+					loadMealTemplates(),
+				]);
+				const preset = presetsData.presets.find(p => p.id === presetId);
+				if (!preset) {
+					return { content: [{ type: "text", text: `Preset ${presetId} not found` }] };
+				}
+
+				const planPath = `${MEALS_BASE_PATH}/${date}.json`;
+				const content = await readFile(planPath);
+				let plan = content ? parseDayPlan(content) : null;
+				if (!plan) plan = { date, dayType: preset.dayType, slots: [] };
+
+				const result = applyDayPlanPreset(plan, preset, templates.templates, replaceExisting);
+				await writeFile(planPath, formatDayPlan(result.plan));
+
+				return {
+					content: [{
+						type: "text",
+						text: `Applied preset "${preset.name}" to ${date}. Added: ${result.addedSlotNames.join(", ") || "none"}${result.errors.length ? ". Errors: " + result.errors.join("; ") : ""}`,
+					}],
+				};
+			}
+
+			case "get_period_report": {
+				const start = args?.start as string;
+				const end = args?.end as string;
+				const [plansByDate, weights, ingredients, servingRows, phases] = await Promise.all([
+					loadPlansByDateRange(start, end),
+					loadWeights(),
+					loadIngredients(),
+					loadIngredientServings(),
+					loadTargetPhases(),
+				]);
+				const report = buildPeriodReport(start, end, plansByDate, weights, ingredients, servingRows, phases);
+				const contributors = buildMacroContributors(report);
+				return {
+					content: [{
+						type: "text",
+						text: JSON.stringify({ report, contributors }, null, 2),
+					}],
+				};
 			}
 
 			case "link_lot_to_ingredient": {
@@ -1417,6 +1985,12 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => ({
 			mimeType: "application/json"
 		},
 		{
+			uri: "diet://ingredient-servings",
+			name: "Ingredient Servings",
+			description: "Log units per ingredient (slice, can, scoop, etc.) with gram/ml equivalents",
+			mimeType: "application/json"
+		},
+		{
 			uri: "diet://targets",
 			name: "Target Phases",
 			description: "Macro target phases and history",
@@ -1439,6 +2013,12 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => ({
 			name: "Coach Context",
 			description: "Bootstrap snapshot: targets, 7-day diet/weight history, today's plan, spine config",
 			mimeType: "application/json"
+		},
+		{
+			uri: "diet://day-plan-presets",
+			name: "Day Plan Presets",
+			description: "Rest day / training day plan templates",
+			mimeType: "application/json"
 		}
 	]
 }));
@@ -1451,6 +2031,16 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 		case "diet://ingredients": {
 			const ingredients = await loadIngredients();
 			return { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(ingredients, null, 2) }] };
+		}
+		case "diet://ingredient-servings": {
+			const servingRows = await loadIngredientServings();
+			return {
+				contents: [{
+					uri,
+					mimeType: "application/json",
+					text: JSON.stringify(formatServingRowsForApi(servingRows), null, 2),
+				}],
+			};
 		}
 		case "diet://targets": {
 			const phases = await loadTargetPhases();
@@ -1471,15 +2061,19 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 			const result = await buildCoachContext({
 				anchorDate: getDateString(),
 				historyDays: 7,
-				vaultPath: VAULT_PATH,
-				pluginDataPath: PLUGIN_DATA_PATH,
 				mealsBasePath: MEALS_BASE_PATH,
 				readFile,
 				loadIngredients,
+				loadIngredientServings,
 				loadTargetPhases,
-				loadWeights
+				loadWeights,
+				loadDailySpine,
 			});
 			return { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(result, null, 2) }] };
+		}
+		case "diet://day-plan-presets": {
+			const data = await loadDayPlanPresets();
+			return { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] };
 		}
 		default:
 			throw new Error(`Unknown resource: ${uri}`);

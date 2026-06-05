@@ -1,4 +1,5 @@
 import type { WorkspaceLeaf } from "obsidian";
+import { Platform } from "obsidian";
 import type DietTrackerPlugin from "../../main";
 import { renderDietTrackerNav } from "../diet-tracker-nav";
 
@@ -29,6 +30,9 @@ export function mountDietTrackerViewShell(
 	container.empty();
 	container.removeClass("diet-tracker-view", "diet-tracker-page");
 	container.addClass("diet-tracker-view");
+	if (Platform.isMobile) {
+		container.addClass("is-mobile");
+	}
 	if (options.viewClass) {
 		container.addClass(options.viewClass);
 	}

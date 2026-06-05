@@ -1,93 +1,55 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type DietTrackerPlugin from "../main";
-import type { DailySpineConfig } from "./utils/daily-spine";
+import type { DailySpineConfig } from "@diet-tracker/core";
+import { DEFAULT_DAILY_SPINE } from "@diet-tracker/core";
 
-export type { DailySpineConfig, SpineItem, SpineContent, SpineTimeRule } from "./utils/daily-spine";
+export type { DailySpineConfig, SpineItem, SpineContent, SpineTimeRule } from "@diet-tracker/core";
+export type { MacroTarget, MacroTargets } from "@diet-tracker/core";
+export { NO_MACRO_TARGETS } from "@diet-tracker/core";
+export { DEFAULT_DAILY_SPINE };
 
-export interface DefaultSlot {
+import { renderMcpSetupSection } from "./settings-mcp-setup";
+
+export interface DefaultMealTime {
 	name: string;
 	suggestedTime: string;
 }
-
-export interface MacroTarget {
-	min: number;
-	max: number | null;  // null means "no upper limit" (e.g., 410+ carbs)
-}
-
-export interface MacroTargets {
-	kcal: MacroTarget;
-	protein: MacroTarget;
-	fat: MacroTarget;
-	carbs: MacroTarget;
-	fiber: MacroTarget;
-}
-
-/** Used when no target phase matches the date (no settings fallback). */
-export const NO_MACRO_TARGETS: MacroTargets = {
-	kcal: { min: 0, max: null },
-	protein: { min: 0, max: null },
-	fat: { min: 0, max: null },
-	carbs: { min: 0, max: null },
-	fiber: { min: 0, max: null },
-};
 
 export interface DietTrackerSettings {
 	weightsFilePath: string;
 	ingredientsFilePath: string;
 	ingredientServingsFilePath: string;
-	inventoryFilePath: string;
 	inventoryLotsFilePath: string;
+	shoppingListFilePath: string;
+	restockLogFilePath: string;
 	mealsBasePath: string;
 	mealTemplatesPath: string;
+	dayPlanPresetsFilePath: string;
 	targetsFilePath: string;
-	defaultSlots: DefaultSlot[];
+	defaultMealTimes: DefaultMealTime[];
 	dailySpine: DailySpineConfig;
+	/** HH:MM local time when the diet day advances (e.g. 04:00). Before then, Plan opens on previous day. 00:00 = off. */
+	dayRolloverTime: string;
+	/** Weekday (0=Sun … 6=Sat) for the inventory review prompt; -1 disables it. */
+	inventoryReviewWeekday: number;
+	/** Folder for weekly log/review notes (relative to vault root). */
+	weekReviewsFolder: string;
+	/** Basename format for week reviews. Tokens: {YYYY} ISO week-year, {WW} week 01–53, {W} week number. Include extension (e.g. .md). */
+	weekReviewFilenameFormat: string;
 }
-
-export const DEFAULT_DAILY_SPINE: DailySpineConfig = {
-	items: [
-		{
-			slotName: "Morning shake",
-			time: { type: "offset_minutes", minutes: 30 },
-			content: {
-				type: "meal",
-				name: "Whey shake",
-				parts: [
-					{ ingredient: "whey", quantity: 1, unit: "scoop" },
-					{ ingredient: "semidesnatada_milk_hacendado", quantity: 200, unit: "ml" }
-				]
-			}
-		},
-		{
-			slotName: "Breakfast",
-			time: { type: "hours_after_previous", hours: 3 },
-			content: { type: "template", name: "breakfast" }
-		},
-		{
-			slotName: "Evening shake",
-			time: { type: "fixed", time: "22:00" },
-			content: {
-				type: "meal",
-				name: "Casein shake",
-				parts: [
-					{ ingredient: "casein", quantity: 1, unit: "scoop" },
-					{ ingredient: "semidesnatada_milk_hacendado", quantity: 200, unit: "ml" }
-				]
-			}
-		}
-	]
-};
 
 export const DEFAULT_SETTINGS: DietTrackerSettings = {
 	weightsFilePath: "Persona/Diet/weights.csv",
 	ingredientsFilePath: "Persona/Diet/ingredients.csv",
 	ingredientServingsFilePath: "Persona/Diet/ingredient-servings.csv",
-	inventoryFilePath: "Persona/Diet/inventory.csv",
 	inventoryLotsFilePath: "Persona/Diet/inventory-lots.csv",
+	shoppingListFilePath: "Persona/Diet/shopping-list.csv",
+	restockLogFilePath: "Persona/Diet/restock-log.csv",
 	mealsBasePath: "Persona/Diet/days",
 	mealTemplatesPath: "Persona/Diet/meal-templates.json",
+	dayPlanPresetsFilePath: "Persona/Diet/day-plan-presets.json",
 	targetsFilePath: "Persona/Diet/targets.csv",
-	defaultSlots: [
+	defaultMealTimes: [
 		{ name: "Morning shake", suggestedTime: "~08:00" },
 		{ name: "Breakfast", suggestedTime: "~10:00" },
 		{ name: "Lunch", suggestedTime: "~13:30" },
@@ -95,6 +57,10 @@ export const DEFAULT_SETTINGS: DietTrackerSettings = {
 		{ name: "Dinner", suggestedTime: "~19:00" },
 	],
 	dailySpine: DEFAULT_DAILY_SPINE,
+	dayRolloverTime: "04:00",
+	inventoryReviewWeekday: 5,
+	weekReviewsFolder: "Logs/Reviews",
+	weekReviewFilenameFormat: "week-{YYYY}-W{WW}.md",
 };
 
 export class DietTrackerSettingTab extends PluginSettingTab {
@@ -164,14 +130,72 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Legacy inventory file path")
-			.setDesc("Old flat inventory CSV (used for migration only)")
+			.setName("Inventory review day")
+			.setDesc("Weekday to surface the inventory review prompt (reconcile actual vs tracked counts).")
+			.addDropdown((dropdown) => {
+				const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+				dropdown.addOption("-1", "Off");
+				days.forEach((day, index) => dropdown.addOption(String(index), day));
+				dropdown.setValue(String(this.plugin.settings.inventoryReviewWeekday));
+				dropdown.onChange(async (value) => {
+					this.plugin.settings.inventoryReviewWeekday = parseInt(value, 10);
+					await this.plugin.saveSettings();
+				});
+			});
+
+		new Setting(containerEl)
+			.setName("Shopping list file path")
+			.setDesc("Path to the CSV file storing items to buy")
 			.addText((text) =>
 				text
-					.setPlaceholder("Persona/Diet/inventory.csv")
-					.setValue(this.plugin.settings.inventoryFilePath)
+					.setPlaceholder("Persona/Diet/shopping-list.csv")
+					.setValue(this.plugin.settings.shoppingListFilePath)
 					.onChange(async (value) => {
-						this.plugin.settings.inventoryFilePath = value;
+						this.plugin.settings.shoppingListFilePath = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Restock log file path")
+			.setDesc("Path to the CSV file storing purchased items added to inventory")
+			.addText((text) =>
+				text
+					.setPlaceholder("Persona/Diet/restock-log.csv")
+					.setValue(this.plugin.settings.restockLogFilePath)
+					.onChange(async (value) => {
+						this.plugin.settings.restockLogFilePath = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		containerEl.createEl("h3", { text: "Dashboard" });
+
+		new Setting(containerEl)
+			.setName("Week reviews folder")
+			.setDesc("Directory for weekly log/review notes opened from the dashboard calendar (relative to vault root)")
+			.addText((text) =>
+				text
+					.setPlaceholder("Logs/Reviews")
+					.setValue(this.plugin.settings.weekReviewsFolder)
+					.onChange(async (value) => {
+						this.plugin.settings.weekReviewsFolder = value.trim() || DEFAULT_SETTINGS.weekReviewsFolder;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Week review filename format")
+			.setDesc(
+				"Basename for each week note. Tokens: {YYYY} ISO week-year, {WW} week 01–53, {W} week without padding. Example: week-{YYYY}-W{WW}.md → week-2026-W21.md"
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder("week-{YYYY}-W{WW}.md")
+					.setValue(this.plugin.settings.weekReviewFilenameFormat)
+					.onChange(async (value) => {
+						this.plugin.settings.weekReviewFilenameFormat =
+							value.trim() || DEFAULT_SETTINGS.weekReviewFilenameFormat;
 						await this.plugin.saveSettings();
 					})
 			);
@@ -205,17 +229,32 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Default meal slots")
-			.setDesc("Configure default meal slot names (comma-separated). Example: Morning shake,Breakfast,Lunch,Dinner")
+			.setName("Diet day ends at")
+			.setDesc(
+				"Local time when a new diet day starts. Between midnight and this time (e.g. a 1:00 snack), Plan defaults to the previous calendar day. Use 00:00 to disable."
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder("04:00")
+					.setValue(this.plugin.settings.dayRolloverTime ?? "04:00")
+					.onChange(async (value) => {
+						this.plugin.settings.dayRolloverTime = value.trim() || "04:00";
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Default meal times")
+			.setDesc("Preset names when adding a meal time (comma-separated). Example: Morning shake,Breakfast,Lunch,Dinner")
 			.addText((text) =>
 				text
 					.setPlaceholder("Morning shake,Breakfast,Lunch,Dinner")
-					.setValue(this.plugin.settings.defaultSlots.map(s => s.name).join(","))
+					.setValue(this.plugin.settings.defaultMealTimes.map(s => s.name).join(","))
 					.onChange(async (value) => {
 						const names = value.split(",").map(s => s.trim()).filter(s => s);
-						this.plugin.settings.defaultSlots = names.map((name, i) => ({
+						this.plugin.settings.defaultMealTimes = names.map((name, i) => ({
 							name,
-							suggestedTime: DEFAULT_SETTINGS.defaultSlots[i]?.suggestedTime || ""
+							suggestedTime: DEFAULT_SETTINGS.defaultMealTimes[i]?.suggestedTime || ""
 						}));
 						await this.plugin.saveSettings();
 					})
@@ -223,7 +262,7 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Spine breakfast template")
-			.setDesc("Template name inserted for the Breakfast spine slot (case-insensitive match)")
+			.setDesc("Template name inserted for the Breakfast meal time in the daily spine (case-insensitive match)")
 			.addText((text) =>
 				text
 					.setPlaceholder("breakfast")
@@ -246,6 +285,9 @@ export class DietTrackerSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
+
+		containerEl.createEl("h3", { text: "AI / MCP Setup" });
+		renderMcpSetupSection(containerEl, this.plugin);
 	}
 
 	private getSpineBreakfastTemplateName(): string {

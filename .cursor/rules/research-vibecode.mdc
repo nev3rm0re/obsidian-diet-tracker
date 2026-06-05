@@ -1,0 +1,30 @@
+---
+description: Research-phase vibe-coded project — lean code, reconsider freely, no deprecation shims
+alwaysApply: true
+---
+
+# Research phase (vibe-coded)
+
+**Category:** research · personal prototype · **0.1.x**
+
+All code so far is agent-generated from prompts. There is no human-written implementation baseline — only prompts, vault data, and docs. Treat previous agent decisions as **provisional**, not contract.
+
+Full workflow: `.cursor/skills/vibecoder/SKILL.md`
+
+## Default stance
+
+- **Lean over legacy** — delete and simplify; don't accumulate compatibility layers.
+- **Reconsider freely** — if a simpler design fits the current goal, replace the old one in the same change (grep plugin + `mcp-server/` + docs + tests).
+- **Domain logic in core** — `@diet-tracker/core` (`packages/diet-core/`); see `docs/DECISIONS.md`. Do not duplicate calculators in MCP.
+- **MCP work** — follow `.cursor/skills/diet-tracker-mcp/SKILL.md`; only edit `mcp-server/src/index.ts` for protocol/vault wiring; servings CSV required for macros.
+- **No `@deprecated` pre-1.0** — remove unused code, types, aliases, re-exports, and migration paths that no longer serve real vault data. Use `@deprecated` only after **1.0.0** is published.
+- **No fake legacy** — don't call vibe-code mistakes "legacy" to avoid fixing them.
+- **Smallest correct diff** — match existing style unless you're deliberately replacing a pattern with something leaner.
+
+## Quick checks before finishing
+
+1. Can anything deleted be deleted? (helpers used once, duplicate MCP/plugin logic, stale shims)
+2. Plugin + MCP still aligned — change `@diet-tracker/core` once, not two copies
+3. Docs updated if user-facing behavior or structure changed? (`docs/`, README, CHANGELOG when noteworthy)
+
+UI work still follows `.cursor/rules/design-system.mdc` — but design patterns can be simplified too if they're redundant.

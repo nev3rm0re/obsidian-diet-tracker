@@ -1,4 +1,4 @@
-import type { WeightEntry } from "./csv";
+import type { WeightEntry } from "@diet-tracker/core";
 
 export interface WeightChartPoint {
 	date: string;

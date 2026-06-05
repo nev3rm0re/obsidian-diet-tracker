@@ -1,13 +1,25 @@
 {
 	"name": "obsidian-diet-tracker",
-	"version": "poc",
+	"version": "0.1.0",
 	"description": "Obsidian plugin for tracking diet and weight",
+	"private": true,
+	"workspaces": [
+		"packages/*",
+		"mcp-server"
+	],
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"test": "vitest run",
 		"test:watch": "vitest",
-		"build": "yarn test && tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+		"build:core": "yarn workspace @diet-tracker/core build",
+		"build": "yarn test && yarn build:core && tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"build:mcp": "yarn workspace diet-tracker-mcp build",
+    "build:all": "yarn build && yarn build:mcp",
+    "test:mcp": "node scripts/smoke-test-mcp.mjs",
+		"release": "yarn build:all && node scripts/package-release.js",
+		"deploy": "yarn build:all && node scripts/deploy.js",
+		"migrate:vault-units": "npx esbuild scripts/migrate-vault-units.ts --bundle --platform=node --format=esm --outfile=scripts/migrate-vault-units.mjs && node scripts/migrate-vault-units.mjs"
 	},
 	"keywords": [],
 	"author": "German Rumm",

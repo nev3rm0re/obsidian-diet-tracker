@@ -49,4 +49,8 @@ export class IngredientsView extends ItemView {
 			this.ingredientsWidget.destroy();
 		}
 	}
+
+	applyPendingSearch() {
+		this.ingredientsWidget?.applyPendingSearch();
+	}
 }

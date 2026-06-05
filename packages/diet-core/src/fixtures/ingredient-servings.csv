@@ -1,0 +1,35 @@
+ingredient,serving_id,label,amount,base_unit,is_default
+apple_cider_vinegar,tbsp,tbsp (15 ml),15,ml,true
+apple_juice,glass,glass (250 ml),250,ml,true
+arroz_ultracongelado_hacendado,pouch,pouch (167 g),167,g,true
+avocado_small,unit,unit,1,ml,true
+cola_can,can,can (330 ml),330,ml,true
+mcdonalds_double_qpc,burger,burger,1,g,true
+mcdonalds_fries_large,portion,portion,1,g,true
+mcdonalds_fries_medium,portion,portion (100 g),100,g,true
+mcdonalds_qp,burger,burger (100 g),100,g,true
+Pan de fibra y sesamo Hacendado,piece,piece (9.6 g),9.6,g,true
+sardines_olive_oil_hacendado,can_eaten,can eaten,1,g,true
+sugar_white,tsp,tsp (4 g),4,g,true
+white_toast_blanco,slice,slice (30 g),30,g,true
+avocado,small,small,90,g,true
+kaiku_whey_protein_30g,bottle,Bottle (330ml),330,g,true
+dorada_especial,can,Can (330ml),330,ml,true
+dorada_especial,can_500,Big can (0.5l),500,ml,
+dorada_especial,small_bottle,Small Bottle (250ml),250,ml,
+pringles,tube,Tube,165,g,true
+snickers_ice_cream,bar,Bar (72.5),72.5,g,true
+estrella_damm,small_bottle,Small bottle (250ml),250,ml,true
+integral_bread,slice,slice (31.5 g),31.5,g,true
+popcorn_(green),pack,Pack,90,g,true
+banana,small,small (95 g),95,g,true
+trufo_almendrado,unit,Bar,80,g,true
+heinz_baked_beans,can,Can (415g),415,g,true
+dorada_beer,jarra,Jarra,500,ml,true
+whey,scoop,Scoop,30,g,true
+egg_yolk_large,large,Large,50,ml,true
+egg_whole_large,large_egg,Large,62,g,true
+egg_white_large,large,Large,33,g,true
+protein_pudding,pack,Pack,100,g,true
+casein,scoop,Scoop,30,g,true
+brocolli,pack,Pack,1000,g,

@@ -40,6 +40,14 @@ export class MealPlannerView extends ItemView {
 		await this.mealPlannerWidget.render();
 	}
 
+	async openDay(dateStr: string) {
+		await this.mealPlannerWidget?.setViewedDate(dateStr);
+	}
+
+	async refreshWeights() {
+		await this.mealPlannerWidget?.refreshWeights();
+	}
+
 	async onClose() {
 		if (this.mealPlannerWidget) {
 			this.mealPlannerWidget.destroy();

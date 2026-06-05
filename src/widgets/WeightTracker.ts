@@ -1,6 +1,6 @@
 import { Modal, Notice } from "obsidian";
 import type DietTrackerPlugin from "../../main";
-import { parseWeightCSV, formatWeightCSV, type WeightEntry } from "../utils/csv";
+import { parseWeightCSV, formatWeightCSV, type WeightEntry } from "@diet-tracker/core";
 
 export class WeightTrackerWidget {
 	private container: HTMLElement;

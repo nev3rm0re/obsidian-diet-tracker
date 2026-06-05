@@ -1,52 +1,78 @@
-import { Notice, setIcon } from "obsidian";
+import { Notice, Platform, setIcon } from "obsidian";
 import type DietTrackerPlugin from "../../main";
 import {
 	type DayPlan, type MealSlot, type MealPart, type MealTemplatesData, type MealTemplate,
 	type DayType, type SlotEntry,
 	createEmptyDayPlan, createMealSlot, createMealPart, entryFromIngredient, entryFromTemplate, entryFromMealName,
+	formatLocalTimeHHmm,
 	parseDayPlan, formatDayPlan, parseMealTemplates, formatMealTemplates, createMealTemplate,
 	entryHasRemaining
-} from "../utils/meals-json";
-import { parseIngredientsCSV, type Ingredient } from "../utils/ingredients-csv";
-import { parseIngredientServingsCSV, formatIngredientServingsCSV, type IngredientServingRow } from "../utils/ingredient-servings-csv";
-import { migrateLegacyServings } from "../utils/ingredient-serving-resolver";
-import { getDefaultUnitForIngredient, mountPartUnitControls } from "../utils/part-unit-control";
-import { getIngredientDisplayName } from "../utils/ingredient-display";
-import { parseInventoryLotsCSV, formatInventoryLotsCSV, type InventoryLot, getExpiringLots } from "../utils/inventory-lots-csv";
-import { checkPartAvailability } from "../utils/inventory-resolver";
-import { moveEntry } from "../utils/log-entry";
+} from "@diet-tracker/core";
+import { parseIngredientsCSV, formatIngredientsCSV, type Ingredient } from "@diet-tracker/core";
+import { parseIngredientServingsCSV, formatIngredientServingsCSV, type IngredientServingRow } from "@diet-tracker/core";
+import { migrateLegacyServings } from "@diet-tracker/core";
+import { getDefaultUnitForIngredient, mountPartUnitControls } from "@diet-tracker/core";
+import {
+	getIngredientDisplayName,
+	formatPartDisplayLine,
+	resolveIngredientDisplayName,
+	resolveLoggedSlotDisplayName,
+	resolveSlotEntryDisplayName,
+} from "@diet-tracker/core";
+import { parseInventoryLotsCSV, formatInventoryLotsCSV, generateLotId, type InventoryLot } from "@diet-tracker/core";
+import { addRemindDays } from "@diet-tracker/core";
+import { checkPartAvailability, formatPartInventoryStockHint } from "@diet-tracker/core";
+import { normalizePart } from "@diet-tracker/core";
+import { applyDayPlanPreset, parseDayPlanPresets, type DayPlanPresetsData, createDefaultDayPlanPresets } from "@diet-tracker/core";
+import { applyLogAllRemainingInSlot, applyLogEntry } from "@diet-tracker/core";
+import { getEntryServings, parseServingsValue, setEntryServings } from "@diet-tracker/core";
 import {
 	calculatePartMacros, calculateEntryMacros, calculateSlotMacros, calculateDayTotals,
 	addMacros, formatMacroValue, getDayAlcoholTotals, type Macros
-} from "../utils/macro-calculator";
+} from "@diet-tracker/core";
 import { type MacroTargets, type MacroTarget, NO_MACRO_TARGETS } from "../settings";
 import {
 	type TargetPhase, parseTargetsCSV, findActiveTargets, findActivePhase
-} from "../utils/targets-csv";
-import type { WeightEntry } from "../utils/csv";
-import { getLatestWeightKg, getWeightForDate, getWeightDeltaVsPreviousDay, get7DayAverageForDate, get14DayAverageForDate, loadWeightEntries, upsertWeightEntry } from "../utils/weights";
-import { renderWeightSparkline } from "../utils/weight-chart";
-import { applyDailySpine } from "../utils/daily-spine";
+} from "@diet-tracker/core";
+import type { WeightEntry } from "@diet-tracker/core";
+import { getLatestWeightKg, loadWeightEntries, upsertWeightEntry } from "../utils/weights";
+import { renderKcalDayChart } from "../utils/kcal-day-chart";
+import { renderDietWeightPanel } from "../ui/diet-weight-panel";
 import { mountDeleteButton, mountIconButton, mountLogButton, mountOverflowMenu } from "../ui/diet-actions";
 import { INGREDIENTS_VIEW_ICON } from "../diet-tracker-nav";
 import {
-	AddSlotModal, AddMealEntryModal, SaveAsTemplateModal, TemplatePickerModal, MoveEntryModal, LogEntryModal,
-	LogAllRemainingModal, EditLogSlotModal, setupInlineIngredientPicker
+	SaveAsTemplateModal, LogEntryModal, QuickLogModal, LeftoverModal,
+	LogAllRemainingModal, EditLogMealTimeModal, setupInlineIngredientPicker, setupInlineMealPicker
 } from "./meal-planner-modals";
 import { TemplateBrowserModal } from "./TemplateBrowser";
 import { LogWeightModal } from "./log-weight-modal";
+import { IngredientFormModal } from "./IngredientsDatabase";
+import {
+	applyIngredientFormSave,
+	type IngredientFormPayload,
+} from "@diet-tracker/core";
+import {
+	compareLoggedTimesOnDietDay,
+	formatLoggedTimeOnDietDay,
+	formatRolloverTimeLabel,
+	getDayRolloverMinutes,
+	getEffectiveDietDate,
+	shouldOfferPreviousDietDay,
+	toLocalDateString,
+} from "@diet-tracker/core";
 
 export class MealPlanner {
 	private container: HTMLElement;
 	private plugin: DietTrackerPlugin;
 	private widgetEl: HTMLElement | null = null;
 	
-	private currentDate: Date = new Date();
+	private currentDate: Date;
 	private dayPlan: DayPlan | null = null;
 	private ingredients: Ingredient[] = [];
 	private ingredientServings: IngredientServingRow[] = [];
 	private inventoryLots: InventoryLot[] = [];
 	private templates: MealTemplatesData = { templates: [] };
+	private dayPlanPresets: DayPlanPresetsData = createDefaultDayPlanPresets();
 	private targetPhases: TargetPhase[] = [];
 	private weightEntries: WeightEntry[] = [];
 
@@ -57,6 +83,11 @@ export class MealPlanner {
 	constructor(container: HTMLElement, plugin: DietTrackerPlugin) {
 		this.container = container;
 		this.plugin = plugin;
+		this.currentDate = getEffectiveDietDate(new Date(), this.getDayRolloverMinutes());
+	}
+
+	private getDayRolloverMinutes(): number | null {
+		return getDayRolloverMinutes(this.plugin.settings.dayRolloverTime);
 	}
 
 	private get mealsBasePath(): string {
@@ -84,7 +115,7 @@ export class MealPlanner {
 	}
 
 	private getDateString(date: Date): string {
-		return date.toISOString().split("T")[0];
+		return toLocalDateString(date);
 	}
 
 	private getDayPlanPath(date: Date): string {
@@ -97,6 +128,15 @@ export class MealPlanner {
 		await this.loadAllData();
 		this.renderContent();
 		this.registerFileWatcher();
+	}
+
+	/** Jump to a calendar diet day (from dashboard or deep link). */
+	async setViewedDate(dateStr: string) {
+		const [y, m, d] = dateStr.split("-").map(Number);
+		if (!y || !m || !d) return;
+		this.currentDate = new Date(y, m - 1, d);
+		await this.loadAllData();
+		if (this.widgetEl) this.renderContent();
 	}
 
 	private registerFileWatcher() {
@@ -136,9 +176,36 @@ export class MealPlanner {
 		await Promise.all([
 			this.loadInventoryLots(),
 			this.loadTemplates(),
+			this.loadDayPlanPresets(),
 			this.loadTargetPhases(),
 			this.loadWeights()
 		]);
+		await this.normalizeDayPlanUnits();
+	}
+
+	private async normalizeDayPlanUnits() {
+		if (!this.dayPlan) return;
+		let changed = false;
+
+		for (const slot of this.dayPlan.slots) {
+			for (const entry of slot.entries) {
+				entry.parts = entry.parts.map(part => {
+					const next = normalizePart(part, this.ingredientServings);
+					if (
+						next.unit !== part.unit ||
+						next.quantity !== part.quantity ||
+						next.plannedTotal !== part.plannedTotal
+					) {
+						changed = true;
+					}
+					return next;
+				});
+			}
+		}
+
+		if (changed) {
+			await this.saveDayPlan();
+		}
 	}
 
 	private async loadDayPlan() {
@@ -166,6 +233,81 @@ export class MealPlanner {
 		} catch {
 			this.ingredients = [];
 		}
+	}
+
+	private async ensureDirectoryExists(filePath: string) {
+		const parts = filePath.split("/");
+		parts.pop();
+		if (parts.length === 0) return;
+
+		let currentPath = "";
+		for (const part of parts) {
+			currentPath = currentPath ? `${currentPath}/${part}` : part;
+			const folder = this.plugin.app.vault.getAbstractFileByPath(currentPath);
+			if (!folder) {
+				await this.plugin.app.vault.createFolder(currentPath);
+			}
+		}
+	}
+
+	private async writeVaultFile(path: string, content: string) {
+		const file = this.plugin.app.vault.getAbstractFileByPath(path);
+		if (file) {
+			await this.plugin.app.vault.modify(file as any, content);
+		} else {
+			await this.ensureDirectoryExists(path);
+			await this.plugin.app.vault.create(path, content);
+		}
+	}
+
+	private async saveIngredientsToVault() {
+		await this.writeVaultFile(
+			this.ingredientsFilePath,
+			formatIngredientsCSV(this.ingredients)
+		);
+	}
+
+	private async saveIngredientServingsToVault() {
+		await this.writeVaultFile(
+			this.ingredientServingsFilePath,
+			formatIngredientServingsCSV(this.ingredientServings)
+		);
+	}
+
+	private openCreateIngredientModal(
+		suggestedName: string,
+		onCreated: (ing: Ingredient) => void | Promise<void>
+	) {
+		const modal = new IngredientFormModal(
+			this.plugin.app,
+			"add",
+			undefined,
+			undefined,
+			async (payload: IngredientFormPayload) => {
+				if (this.ingredients.some(i => i.ingredient === payload.ingredient.ingredient)) {
+					new Notice(`Ingredient id "${payload.ingredient.ingredient}" already exists`);
+					return;
+				}
+				const applied = applyIngredientFormSave(
+					this.ingredients,
+					this.ingredientServings,
+					"add",
+					payload
+				);
+				this.ingredients = applied.ingredients.sort((a, b) =>
+					getIngredientDisplayName(a).localeCompare(getIngredientDisplayName(b))
+				);
+				this.ingredientServings = applied.servings;
+				if (applied.shouldSaveServings) {
+					await this.saveIngredientServingsToVault();
+				}
+				await this.saveIngredientsToVault();
+				await onCreated(payload.ingredient);
+				new Notice(`Added ${getIngredientDisplayName(payload.ingredient)}`);
+			},
+			suggestedName
+		);
+		modal.open();
 	}
 
 	private async loadIngredientServings() {
@@ -232,6 +374,21 @@ export class MealPlanner {
 		}
 	}
 
+	private async loadDayPlanPresets() {
+		try {
+			const path = this.plugin.settings.dayPlanPresetsFilePath;
+			const file = this.plugin.app.vault.getAbstractFileByPath(path);
+			if (file) {
+				const content = await this.plugin.app.vault.cachedRead(file as any);
+				this.dayPlanPresets = parseDayPlanPresets(content);
+			} else {
+				this.dayPlanPresets = createDefaultDayPlanPresets();
+			}
+		} catch {
+			this.dayPlanPresets = createDefaultDayPlanPresets();
+		}
+	}
+
 	private async loadTargetPhases() {
 		try {
 			const file = this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.targetsFilePath);
@@ -295,22 +452,6 @@ export class MealPlanner {
 		}
 	}
 
-	private async ensureDirectoryExists(filePath: string) {
-		const parts = filePath.split("/");
-		parts.pop();
-		
-		if (parts.length === 0) return;
-		
-		let currentPath = "";
-		for (const part of parts) {
-			currentPath = currentPath ? `${currentPath}/${part}` : part;
-			const folder = this.plugin.app.vault.getAbstractFileByPath(currentPath);
-			if (!folder) {
-				await this.plugin.app.vault.createFolder(currentPath);
-			}
-		}
-	}
-
 	private renderContent() {
 		if (!this.widgetEl) return;
 		this.widgetEl.empty();
@@ -318,7 +459,6 @@ export class MealPlanner {
 		this.renderHeader();
 		this.renderLogSection();
 		this.renderTotalsSection();
-		this.renderExpiringSection();
 		this.renderPlanSection();
 		this.renderFooterActions();
 	}
@@ -350,7 +490,15 @@ export class MealPlanner {
 		const nextBtn = nav.createEl("button", { cls: "nav-btn", text: "▶" });
 		nextBtn.addEventListener("click", () => this.changeDate(1));
 
+		const todayBtn = nav.createEl("button", {
+			cls: "nav-btn nav-btn-today",
+			text: "Diet day",
+		});
+		todayBtn.setAttribute("title", "Jump to current diet day (respects day-end setting)");
+		todayBtn.addEventListener("click", () => void this.goToDietDay());
+
 		const metaRow = left.createEl("div", { cls: "planner-meta-row" });
+		this.renderDietDayRolloverHint(metaRow);
 		if (currentPhase) {
 			metaRow.createEl("span", { cls: "planner-phase-name", text: currentPhase });
 		}
@@ -365,126 +513,111 @@ export class MealPlanner {
 
 		this.renderMacroSnapshot(left, dateStr, currentDayType);
 
-		const right = mainRow.createEl("div", { cls: "planner-header-right" });
-		this.renderWeightPanel(right, dateStr);
-
-		const actions = header.createEl("div", { cls: "header-actions" });
-		const refreshBtn = actions.createEl("button", { cls: "action-btn", text: "↻" });
-		refreshBtn.setAttribute("title", "Reload all data (ingredients, inventory, templates)");
-		refreshBtn.addEventListener("click", () => this.refresh());
+		if (Platform.isMobile) {
+			const right = mainRow.createEl("div", { cls: "planner-header-right" });
+			this.renderWeightPanel(right, dateStr);
+		}
 	}
 
 	private renderFooterActions() {
 		if (!this.widgetEl) return;
 
 		const footer = this.widgetEl.createEl("div", { cls: "planner-footer-actions" });
+		const refreshBtn = footer.createEl("button", { cls: "action-btn", text: "↻ Reload" });
+		refreshBtn.setAttribute("title", "Reload all data (ingredients, inventory, templates)");
+		refreshBtn.addEventListener("click", () => this.refresh());
 		const exportBtn = footer.createEl("button", { cls: "action-btn", text: "Export MD" });
 		exportBtn.addEventListener("click", () => this.exportMarkdown());
 	}
 
 	private renderWeightPanel(container: HTMLElement, dateStr: string) {
-		const panel = container.createEl("div", { cls: "planner-weight-panel" });
-		const entry = getWeightForDate(this.weightEntries, dateStr);
-		const { delta } = getWeightDeltaVsPreviousDay(this.weightEntries, dateStr);
-
-		const weightRow = panel.createEl("div", { cls: "planner-weight-row" });
-		weightRow.createEl("span", { cls: "planner-weight-label", text: "Weight" });
-		const weightContent = weightRow.createEl("div", { cls: "planner-weight-content" });
-
-		if (entry) {
-			weightContent.createEl("span", { cls: "planner-weight-value", text: `${entry.weight_kg.toFixed(2)} kg` });
-		} else {
-			const logBtn = weightContent.createEl("button", { cls: "planner-weight-log-btn", text: "Log" });
-			logBtn.addEventListener("click", () => this.openLogWeightModal(dateStr));
-		}
-
-		if (delta !== null) {
-			weightContent.createEl("span", {
-				cls: `planner-weight-delta ${delta > 0 ? "trend-up" : delta < 0 ? "trend-down" : "trend-neutral"}`,
-				text: `${delta > 0 ? "▲" : delta < 0 ? "▼" : "●"} ${Math.abs(delta).toFixed(2)} kg`
-			}).setAttribute("title", "Change vs yesterday");
-		}
-
-		const avg7 = get7DayAverageForDate(this.weightEntries, dateStr);
-		const avg14 = get14DayAverageForDate(this.weightEntries, dateStr);
-		if (avg7 !== null) {
-			this.renderWeightTrendRow(panel, "Trend (7d)", avg7, entry);
-		}
-		if (avg14 !== null) {
-			this.renderWeightTrendRow(panel, "Trend (14d)", avg14, entry);
-		}
-
-		const sparklineHost = panel.createEl("div", { cls: "planner-weight-chart-host" });
-		renderWeightSparkline(sparklineHost, this.weightEntries, 14, dateStr);
-	}
-
-	private renderWeightTrendRow(
-		panel: HTMLElement,
-		label: string,
-		average: number,
-		entry: ReturnType<typeof getWeightForDate>
-	) {
-		const trendRow = panel.createEl("div", { cls: "planner-weight-row planner-weight-trend-row" });
-		trendRow.createEl("span", { cls: "planner-weight-label planner-trend-label", text: label });
-		const trendContent = trendRow.createEl("div", { cls: "planner-weight-content planner-weight-trend-content" });
-		trendContent.setText(`${average.toFixed(2)} kg`);
-		if (entry) {
-			const vsAvg = entry.weight_kg - average;
-			if (Math.abs(vsAvg) >= 0.01) {
-				trendContent.createEl("span", {
-					cls: `planner-weight-trend-delta ${vsAvg > 0 ? "trend-up" : "trend-down"}`,
-					text: `${vsAvg > 0 ? "▲" : "▼"} ${Math.abs(vsAvg).toFixed(2)} kg`
-				});
-			}
-		}
+		renderDietWeightPanel({
+			container,
+			dateStr,
+			entries: this.weightEntries,
+			mode: "compact",
+			onLog: (d) => this.openLogWeightModal(d),
+		});
 	}
 
 	private renderMacroSnapshot(container: HTMLElement, dateStr: string, dayType: DayType) {
 		const plan = this.dayPlan || createEmptyDayPlan(dateStr, dayType);
 		const targets = this.getTargetsForDate(dateStr, dayType);
-		const { eaten } = calculateDayTotals(plan, this.ingredients, this.ingredientServings);
+		const { eaten, projected } = calculateDayTotals(plan, this.ingredients, this.ingredientServings);
 
 		const snapshot = container.createEl("div", { cls: "planner-macro-snapshot" });
 
-		const columns = [
-			{ label: "kcal", value: eaten.kcal, target: targets.kcal, decimals: 0, unit: "" },
+		this.renderMacroKcalColumn(snapshot, eaten.kcal, projected.kcal, targets.kcal);
+
+		const compactColumns = [
 			{ label: "P", value: eaten.protein, target: targets.protein, decimals: 0, unit: "g" },
 			{ label: "F", value: eaten.fat, target: targets.fat, decimals: 0, unit: "g" },
 			{ label: "C", value: eaten.carbs, target: targets.carbs, decimals: 0, unit: "g" },
 			{ label: "Fb", value: eaten.fiber, target: targets.fiber, decimals: 0, unit: "g" }
 		];
 
-		for (const col of columns) {
-			const isCompact = col.label !== "kcal";
-			const item = snapshot.createEl("div", {
-				cls: `macro-progress-item${isCompact ? " macro-progress-item--compact" : ""}`
-			});
-			item.createEl("span", { cls: "macro-progress-label", text: col.label });
-			item.createEl("span", {
-				cls: "macro-progress-target",
-				text: this.formatTarget(col.target, col.unit)
-			});
-
-			const { percent, status } = this.getMacroProgress(col.value, col.target);
-			const bar = item.createEl("div", {
-				cls: "macro-progress-bar",
-				attr: { title: `${Math.round(percent)}% toward target` }
-			});
-			const fill = bar.createEl("div", { cls: `macro-progress-fill status-${status}` });
-			fill.style.width = `${percent}%`;
-
-			if (col.target.max !== null && col.target.min > 0 && col.target.min < col.target.max) {
-				const minMark = bar.createEl("div", { cls: "macro-progress-min-mark" });
-				minMark.style.left = `${(col.target.min / col.target.max) * 100}%`;
-			}
-
-			const footer = item.createEl("div", { cls: "macro-progress-footer" });
-			footer.createEl("span", {
-				cls: "macro-progress-eaten",
-				text: `${formatMacroValue(col.value, col.decimals)}${col.unit}`
-			});
-			this.renderMacroProgressRemaining(footer, col.value, col.target, col.unit, col.decimals);
+		for (const col of compactColumns) {
+			this.renderMacroProgressColumn(snapshot, col, true);
 		}
+	}
+
+	private renderMacroKcalColumn(
+		snapshot: HTMLElement,
+		eatenKcal: number,
+		plannedKcal: number,
+		target: MacroTarget
+	) {
+		const item = snapshot.createEl("div", { cls: "macro-progress-item macro-progress-item--kcal" });
+		item.createEl("span", { cls: "macro-progress-label", text: "kcal" });
+		item.createEl("span", {
+			cls: "macro-progress-target",
+			text: this.formatTarget(target, "")
+		});
+
+		const chartHost = item.createEl("div", { cls: "macro-progress-bar macro-progress-bar--kcal" });
+		renderKcalDayChart(chartHost, eatenKcal, plannedKcal, target);
+
+		const footer = item.createEl("div", { cls: "macro-progress-footer" });
+		footer.createEl("span", {
+			cls: "macro-progress-eaten",
+			text: `${formatMacroValue(eatenKcal, 0)} eaten`
+		});
+		this.renderMacroProgressRemaining(footer, eatenKcal, target, "", 0);
+	}
+
+	private renderMacroProgressColumn(
+		snapshot: HTMLElement,
+		col: { label: string; value: number; target: MacroTarget; decimals: number; unit: string },
+		isCompact: boolean
+	) {
+		const item = snapshot.createEl("div", {
+			cls: `macro-progress-item${isCompact ? " macro-progress-item--compact" : ""}`
+		});
+		item.createEl("span", { cls: "macro-progress-label", text: col.label });
+		item.createEl("span", {
+			cls: "macro-progress-target",
+			text: this.formatTarget(col.target, col.unit)
+		});
+
+		const { percent, status } = this.getMacroProgress(col.value, col.target);
+		const bar = item.createEl("div", {
+			cls: "macro-progress-bar",
+			attr: { title: `${Math.round(percent)}% toward target` }
+		});
+		const fill = bar.createEl("div", { cls: `macro-progress-fill status-${status}` });
+		fill.style.width = `${percent}%`;
+
+		if (col.target.max !== null && col.target.min > 0 && col.target.min < col.target.max) {
+			const minMark = bar.createEl("div", { cls: "macro-progress-min-mark" });
+			minMark.style.left = `${(col.target.min / col.target.max) * 100}%`;
+		}
+
+		const footer = item.createEl("div", { cls: "macro-progress-footer" });
+		footer.createEl("span", {
+			cls: "macro-progress-eaten",
+			text: `${formatMacroValue(col.value, col.decimals)}${col.unit}`
+		});
+		this.renderMacroProgressRemaining(footer, col.value, col.target, col.unit, col.decimals);
 	}
 
 	private getMacroProgress(current: number, target: MacroTarget): { percent: number; status: "under" | "in" | "over" } {
@@ -548,53 +681,99 @@ export class MealPlanner {
 		this.weightEntries = await upsertWeightEntry(this.plugin.app, this.weightsFilePath, entry);
 		new Notice(`Logged weight: ${entry.weight_kg.toFixed(2)} kg`);
 		this.renderContent();
+		void this.plugin.refreshWeightSidebar();
 	}
 
-	private renderExpiringSection() {
+	async refreshWeights() {
+		await this.loadWeights();
+		this.renderContent();
+	}
+
+	private renderPlanSection() {
 		if (!this.widgetEl) return;
 
-		const skipIngredients = new Set(
-			this.ingredients.filter(i => i.skip_use_first).map(i => i.ingredient)
-		);
-		const expiring = getExpiringLots(this.inventoryLots, 5, new Date(), 3, skipIngredients);
-		if (expiring.length === 0) return;
+		const section = this.widgetEl.createEl("div", { cls: "planner-section plan-section" });
 
-		const section = this.widgetEl.createEl("div", { cls: "planner-section expiring-section" });
-		section.createEl("h2", { text: "Use First" });
+		const sectionHeader = section.createEl("div", { cls: "section-header-row" });
+		sectionHeader.createEl("h2", { text: "Plan" });
 
-		const list = section.createEl("div", { cls: "expiring-list" });
-
-		for (const lot of expiring) {
-			const item = list.createEl("div", { cls: "expiring-item" });
-			const label = lot.ingredient_id.replace(/_/g, " ");
-			const daysText = lot.urgency.daysLeft !== null
-				? lot.urgency.daysLeft < 0 ? "expired" : `${lot.urgency.daysLeft}d left`
-				: lot.state === "open" || lot.state === "leftover" ? "open pack" : "";
-
-			item.createEl("span", {
-				cls: `urgency-badge urgency-${lot.urgency.tier}`,
-				text: lot.urgency.tier === "expired" ? "!" : "⏳"
-			});
-			item.createEl("span", { cls: "expiring-label", text: `${label} — ${lot.label}` });
-			item.createEl("span", { cls: "expiring-meta", text: `${this.formatQuantity(lot.quantity)} ${lot.unit} · ${daysText}` });
-
-			const hideBtn = item.createEl("button", { cls: "expiring-hide-btn", text: "×" });
-			hideBtn.setAttribute("title", "Not urgent — hide from Use First");
-			hideBtn.addEventListener("click", async () => {
-				const target = this.inventoryLots.find(l => l.id === lot.id);
-				if (!target) return;
-				target.skip_use_first = true;
-				await this.saveInventoryLots();
-				this.renderContent();
-				new Notice(`Hidden from Use First: ${lot.label}`);
-			});
+		const presetSelect = sectionHeader.createEl("select", { cls: "plan-preset-select" }) as HTMLSelectElement;
+		presetSelect.createEl("option", { value: "", text: "Insert plan…" });
+		for (const preset of this.dayPlanPresets.presets) {
+			presetSelect.createEl("option", { value: preset.id, text: preset.name });
 		}
+
+		const insertPlanBtn = sectionHeader.createEl("button", { cls: "action-btn", text: "Insert" });
+		insertPlanBtn.addEventListener("click", () => {
+			const presetId = presetSelect.value;
+			if (!presetId) {
+				new Notice("Select a plan preset first");
+				return;
+			}
+			void this.insertDayPlanPreset(presetId);
+		});
+
+		this.renderInlineMealTimeAdd(section, "top");
+
+		const plannedSlots = (this.dayPlan?.slots.filter(s => s.status === "planned") || [])
+			.sort((a, b) => this.compareSlotTimes(a.plannedTime, b.plannedTime));
+
+		if (plannedSlots.length === 0) {
+			section.createEl("div", { cls: "empty-message", text: "Nothing planned yet. Add a meal time below." });
+		} else {
+			for (const slot of plannedSlots) {
+				this.renderPlannedSlot(section, slot);
+			}
+
+			this.renderTotalsGrid(section, false);
+		}
+
+		this.renderInlineMealTimeAdd(section, "bottom");
 	}
 
-	private formatQuantity(value: number | null): string {
-		if (value === null) return "—";
-		if (Number.isInteger(value)) return String(value);
-		return value.toFixed(1);
+	private renderInlineMealTimeAdd(section: HTMLElement, position: "top" | "bottom") {
+		const ghost = section.createEl("button", {
+			cls: `meal-time-ghost meal-time-ghost-${position}`,
+			text: "+ Meal time",
+		});
+		ghost.addEventListener("click", () => {
+			const n = (this.dayPlan?.slots.filter(s => s.status === "planned").length ?? 0) + 1;
+			void this.addInlineMealTime(`Meal Time ${n}`);
+		});
+	}
+
+	private async addInlineMealTime(name: string) {
+		if (!this.dayPlan) {
+			this.dayPlan = createEmptyDayPlan(this.getDateString(this.currentDate));
+		}
+		const newSlot = createMealSlot(name, formatLocalTimeHHmm());
+		this.dayPlan.slots.push(newSlot);
+		await this.saveDayPlan();
+		this.renderContent();
+	}
+
+	private async insertDayPlanPreset(presetId: string) {
+		const preset = this.dayPlanPresets.presets.find(p => p.id === presetId);
+		if (!preset) {
+			new Notice("Plan preset not found");
+			return;
+		}
+		const dateStr = this.getDateString(this.currentDate);
+		if (!this.dayPlan) {
+			this.dayPlan = createEmptyDayPlan(dateStr, preset.dayType);
+		}
+
+		const result = applyDayPlanPreset(this.dayPlan, preset, this.templates.templates);
+		this.dayPlan = result.plan;
+		await this.saveDayPlan();
+		this.renderContent();
+
+		if (result.addedSlotNames.length > 0) {
+			new Notice(`Inserted plan: ${result.addedSlotNames.join(", ")}`);
+		}
+		if (result.errors.length > 0) {
+			new Notice(result.errors.join(" · "), 8000);
+		}
 	}
 
 	private async setDayType(dayType: DayType) {
@@ -620,6 +799,51 @@ export class MealPlanner {
 		this.renderContent();
 	}
 
+	private async goToDietDay() {
+		this.currentDate = getEffectiveDietDate(new Date(), this.getDayRolloverMinutes());
+		await this.loadDayPlan();
+		this.renderContent();
+	}
+
+	private renderDietDayRolloverHint(metaRow: HTMLElement) {
+		const rolloverMinutes = this.getDayRolloverMinutes();
+		if (rolloverMinutes === null) return;
+
+		const now = new Date();
+		const rolloverLabel = formatRolloverTimeLabel(
+			this.plugin.settings.dayRolloverTime ?? "04:00"
+		);
+		const effective = getEffectiveDietDate(now, rolloverMinutes);
+
+		if (shouldOfferPreviousDietDay(this.currentDate, now, rolloverMinutes)) {
+			const hint = metaRow.createEl("div", { cls: "diet-day-rollover-hint" });
+			hint.createEl("span", {
+				text: `After midnight — before ${rolloverLabel} this snack belongs on the previous diet day.`,
+			});
+			const effectiveLabel = effective.toLocaleDateString("en-GB", {
+				weekday: "short",
+				day: "numeric",
+				month: "short",
+			});
+			const btn = hint.createEl("button", {
+				cls: "diet-day-rollover-btn",
+				text: `Open diet day (${effectiveLabel})`,
+			});
+			btn.addEventListener("click", () => void this.goToDietDay());
+			return;
+		}
+
+		if (this.getDateString(this.currentDate) === this.getDateString(effective)) {
+			const calendarToday = toLocalDateString(now);
+			if (this.getDateString(this.currentDate) !== calendarToday) {
+				metaRow.createEl("span", {
+					cls: "diet-day-rollover-hint diet-day-rollover-hint--active",
+					text: `Diet day until ${rolloverLabel} (calendar: ${new Date(now.getFullYear(), now.getMonth(), now.getDate()).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`,
+				});
+			}
+		}
+	}
+
 	private renderLogSection() {
 		if (!this.widgetEl) return;
 
@@ -627,8 +851,13 @@ export class MealPlanner {
 		const sectionHeader = section.createEl("div", { cls: "section-header-row" });
 		sectionHeader.createEl("h2", { text: "Log" });
 
+		const quickBtn = sectionHeader.createEl("button", { cls: "action-btn quick-log-btn", text: "+ Quick log" });
+		quickBtn.setAttribute("title", "Log a meal or ingredient now without a meal time");
+		quickBtn.addEventListener("click", () => this.openQuickLog());
+
+		const rollover = this.getDayRolloverMinutes();
 		const loggedSlots = (this.dayPlan?.slots.filter(s => s.status === "logged") || [])
-			.sort((a, b) => this.compareSlotTimes(a.loggedAt, b.loggedAt));
+			.sort((a, b) => compareLoggedTimesOnDietDay(a.loggedAt, b.loggedAt, rollover));
 
 		if (loggedSlots.length === 0) {
 			section.createEl("div", { cls: "empty-message", text: "No meals logged yet today" });
@@ -639,6 +868,75 @@ export class MealPlanner {
 		for (const slot of loggedSlots) {
 			this.renderLoggedSlot(slotsContainer, slot);
 		}
+	}
+
+	private openQuickLog() {
+		const dateStr = this.getDateString(this.currentDate);
+		if (!this.dayPlan) {
+			this.dayPlan = createEmptyDayPlan(dateStr);
+		}
+		const modal = new QuickLogModal(
+			this.plugin.app,
+			this.ingredients,
+			this.templates.templates,
+			this.ingredientServings,
+			this.inventoryLots,
+			this.dayPlan,
+			async (plan, lots, _warnings, updateInventory) => {
+				this.dayPlan = plan;
+				await this.saveDayPlan();
+				if (updateInventory) {
+					this.inventoryLots = lots;
+					await this.saveInventoryLots();
+				}
+				this.renderContent();
+			},
+			this.getDayRolloverMinutes()
+		);
+		modal.open();
+	}
+
+	private openLeftoverModal(entry: SlotEntry) {
+		const modal = new LeftoverModal(
+			this.plugin.app,
+			resolveSlotEntryDisplayName(entry, this.ingredients),
+			Boolean(entry.templateId),
+			async (name, servings) => {
+				await this.markEntryAsLeftover(entry, name, servings);
+			}
+		);
+		modal.open();
+	}
+
+	private async markEntryAsLeftover(entry: SlotEntry, name: string, servings: number) {
+		if (!entry.templateId) {
+			const template = createMealTemplate(name, entry.parts.map(p => ({ ...p })));
+			this.templates.templates.push(template);
+			entry.templateId = template.id;
+			if (name) entry.name = name;
+			await this.saveTemplates();
+			await this.saveDayPlan();
+		}
+
+		const lot: InventoryLot = {
+			id: generateLotId(),
+			ingredient_id: "",
+			label: `Leftover: ${name}`,
+			state: "leftover",
+			quantity: servings,
+			unit: "serving",
+			expiry_date: "",
+			opened_date: "",
+			days_after_open: null,
+			pack_size: null,
+			skip_use_first: false,
+			notes: `Leftover from ${this.getDateString(this.currentDate)}`,
+			remind_on: addRemindDays(new Date(), 2),
+		};
+		this.inventoryLots.push(lot);
+		await this.saveInventoryLots();
+
+		new Notice(`Saved leftover "${name}" — reminder in 2 days`);
 	}
 
 	private renderLoggedSlot(container: HTMLElement, slot: MealSlot) {
@@ -653,9 +951,9 @@ export class MealPlanner {
 			cls: "diet-btn-icon logged-slot-expand",
 			attr: {
 				type: "button",
-				"aria-label": expanded ? "Collapse meal details" : "Expand meal details",
+				"aria-label": expanded ? "Collapse meal time details" : "Expand meal time details",
 				"aria-expanded": String(expanded),
-				title: expanded ? "Collapse meal details" : "Meal details",
+				title: expanded ? "Collapse meal time details" : "Meal time details",
 			},
 		});
 		const expandIcon = expandBtn.createSpan({ cls: "diet-btn-icon-svg" });
@@ -675,10 +973,10 @@ export class MealPlanner {
 			text: this.formatLoggedSlotTitle(slot),
 		});
 		mountIconButton(titleRow, {
-			label: "Edit logged meal",
+			label: "Edit logged meal time",
 			icon: "pencil",
 			cls: "diet-btn-icon-ghost",
-			onClick: () => this.openEditLogSlotModal(slot),
+			onClick: () => this.openEditLogMealTimeModal(slot),
 		});
 
 		this.renderMacroSummaryRow(headerMain, slotMacros);
@@ -694,7 +992,17 @@ export class MealPlanner {
 
 	private renderLoggedEntry(container: HTMLElement, entry: SlotEntry) {
 		const entryEl = container.createEl("div", { cls: `entry-item entry-${entry.type}` });
-		entryEl.createEl("span", { cls: "entry-name", text: entry.name });
+		const nameRow = entryEl.createEl("div", { cls: "logged-entry-name-row" });
+		nameRow.createEl("span", { cls: "entry-name", text: resolveSlotEntryDisplayName(entry, this.ingredients) });
+		if (entry.type === "meal" && entry.parts.length > 0) {
+			mountIconButton(nameRow, {
+				label: "Mark as leftover",
+				icon: "box",
+				cls: "diet-btn-icon-ghost",
+				title: "Mark as leftover — save the meal and remind in 2 days",
+				onClick: () => this.openLeftoverModal(entry),
+			});
+		}
 
 		const table = entryEl.createEl("table", { cls: "macros-table" });
 		const thead = table.createEl("thead");
@@ -713,24 +1021,22 @@ export class MealPlanner {
 	}
 
 	private formatLoggedSlotTitle(slot: MealSlot): string {
-		const time = slot.loggedAt || "?";
-		return `${time} – ${slot.name}`;
+		const time = formatLoggedTimeOnDietDay(slot.loggedAt, this.getDayRolloverMinutes());
+		return `${time} – ${resolveLoggedSlotDisplayName(slot, this.ingredients)}`;
 	}
 
 	private renderMacroSummaryRow(parent: HTMLElement, macros: Macros) {
 		const row = parent.createEl("div", { cls: "logged-slot-macros macro-summary-row" });
 		const columns = [
-			{ label: "kcal", value: formatMacroValue(macros.kcal, 0), unit: "", compact: false },
-			{ label: "P", value: formatMacroValue(macros.protein), unit: "g", compact: true },
-			{ label: "F", value: formatMacroValue(macros.fat), unit: "g", compact: true },
-			{ label: "C", value: formatMacroValue(macros.carbs), unit: "g", compact: true },
-			{ label: "Fb", value: formatMacroValue(macros.fiber), unit: "g", compact: true },
+			{ label: "kcal", value: formatMacroValue(macros.kcal, 0), unit: "" },
+			{ label: "P", value: formatMacroValue(macros.protein), unit: "g" },
+			{ label: "F", value: formatMacroValue(macros.fat), unit: "g" },
+			{ label: "C", value: formatMacroValue(macros.carbs), unit: "g" },
+			{ label: "Fb", value: formatMacroValue(macros.fiber), unit: "g" },
 		];
 
 		for (const col of columns) {
-			const item = row.createEl("div", {
-				cls: `macro-summary-item${col.compact ? " macro-summary-item--compact" : ""}`,
-			});
+			const item = row.createEl("div", { cls: "macro-summary-item" });
 			item.createEl("span", { cls: "macro-summary-label", text: col.label });
 			item.createEl("span", { cls: "macro-summary-value", text: `${col.value}${col.unit}` });
 		}
@@ -759,12 +1065,9 @@ export class MealPlanner {
 	private renderPartRow(tbody: HTMLElement, part: MealPart, showInventoryWarning: boolean = true) {
 		const row = tbody.createEl("tr", { cls: "part-row" });
 
-		const ingredient = this.ingredients.find(i => i.ingredient === part.ingredient);
-		const displayName = ingredient?.ingredient || part.ingredient;
-		
 		row.createEl("td", { 
 			cls: "col-ingredient", 
-			text: `${part.quantity}${part.unit ? " " + part.unit : "×"} ${displayName}` 
+			text: formatPartDisplayLine(part, this.ingredients, this.ingredientServings)
 		});
 
 		const macros = calculatePartMacros(part, this.ingredients, this.ingredientServings);
@@ -781,7 +1084,7 @@ export class MealPlanner {
 		if (showInventoryWarning) {
 			const statusCell = row.createEl("td", { cls: "col-status" });
 			const ingredient = this.ingredients.find(i => i.ingredient === part.ingredient);
-			const availability = checkPartAvailability(part, ingredient, this.inventoryLots);
+			const availability = checkPartAvailability(part, ingredient, this.inventoryLots, this.ingredientServings);
 
 			if (availability.urgency && ["expired", "critical", "soon"].includes(availability.urgency.tier)) {
 				const badge = statusCell.createEl("span", {
@@ -952,35 +1255,6 @@ export class MealPlanner {
 		cell.addClass(`remaining-${status}`);
 	}
 
-	private renderPlanSection() {
-		if (!this.widgetEl) return;
-
-		const section = this.widgetEl.createEl("div", { cls: "planner-section plan-section" });
-
-		const sectionHeader = section.createEl("div", { cls: "section-header-row" });
-		sectionHeader.createEl("h2", { text: "Plan" });
-
-		const addSlotBtn = sectionHeader.createEl("button", { cls: "action-btn primary", text: "+ Slot" });
-		addSlotBtn.addEventListener("click", () => this.openAddSlotModal());
-
-		const spineBtn = sectionHeader.createEl("button", { cls: "action-btn", text: "Spine" });
-		spineBtn.setAttribute("title", "Insert daily spine (morning shake, breakfast template, evening shake)");
-		spineBtn.addEventListener("click", () => void this.insertDailySpine());
-
-		const plannedSlots = (this.dayPlan?.slots.filter(s => s.status === "planned") || [])
-			.sort((a, b) => this.compareSlotTimes(a.plannedTime, b.plannedTime));
-
-		if (plannedSlots.length === 0) {
-			section.createEl("div", { cls: "empty-message", text: "No meals planned. Click '+ Slot' to add one." });
-		} else {
-			for (const slot of plannedSlots) {
-				this.renderPlannedSlot(section, slot);
-			}
-
-			this.renderTotalsGrid(section, false);
-		}
-	}
-
 	private compareSlotTimes(a: string | undefined, b: string | undefined): number {
 		const parseTime = (t: string | undefined): number => {
 			if (!t) return 9999;
@@ -1016,54 +1290,108 @@ export class MealPlanner {
 
 		const slotActions = slotHeader.createEl("div", { cls: "slot-actions" });
 
-		const addMealBtn = slotActions.createEl("button", { cls: "slot-action-btn", text: "+ meal" });
-		const addIngBtn = slotActions.createEl("button", { cls: "slot-action-btn", text: "+ item" });
-		const addTplBtn = slotActions.createEl("button", { cls: "slot-action-btn", text: "template" });
-		addMealBtn.setAttribute("title", "Group ingredients under a meal name (e.g. Whey shake)");
-		addIngBtn.setAttribute("title", "Single loose item (banana, cola)");
-		addTplBtn.setAttribute("title", "Add a saved meal template");
-		mountLogButton(slotActions, {
-			label: "Log all",
-			title: "Log all items in this slot",
-			onClick: () => this.openLogAllModal(slot),
-		});
-		mountDeleteButton(slotActions, {
-			label: "Delete slot",
-			confirmMessage: `Delete slot "${slot.name}"?`,
-			onDelete: () => this.deleteSlot(slot, true),
-		});
-
 		const entriesContainer = slotEl.createEl("div", { cls: "slot-entries" });
 		for (const entry of slot.entries) {
 			this.renderPlannedEntry(entriesContainer, slot, entry);
 		}
 
+		const mealPicker = slotEl.createEl("div", { cls: "inline-meal-picker hidden" });
+		setupInlineMealPicker(mealPicker, {
+			templates: this.templates.templates,
+			onSelectTemplate: async (template, servings) => {
+				await this.addTemplateMealToSlot(slot, template, servings);
+			},
+			onCreateMeal: async (name) => {
+				await this.addEmptyMealToSlot(slot, name);
+			},
+			onOpenBrowser: () => {
+				this.openTemplateBrowser(async (template, servings) => {
+					await this.addTemplateMealToSlot(slot, template, servings);
+				});
+			},
+		});
+
 		const ingPicker = slotEl.createEl("div", { cls: "inline-ingredient-picker hidden" });
-		setupInlineIngredientPicker(ingPicker, this.ingredients, async (ing) => {
-			slot.entries.push(entryFromIngredient(
-				ing.ingredient,
-				1,
-				getDefaultUnitForIngredient(ing, this.ingredientServings)
-			));
-			await this.saveDayPlan();
-			this.renderContent();
-			new Notice(`Added ${ing.ingredient.replace(/_/g, " ")}`);
+		setupInlineIngredientPicker(ingPicker, {
+			ingredients: this.ingredients,
+			onSelect: async (ing) => {
+				slot.entries.push(entryFromIngredient(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings),
+					getIngredientDisplayName(ing)
+				));
+				await this.saveDayPlan();
+				this.renderContent();
+				new Notice(`Added ${getIngredientDisplayName(ing)}`);
+			},
+			onCreate: (query) => this.openCreateIngredientModal(query, async (ing) => {
+				slot.entries.push(entryFromIngredient(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings),
+					getIngredientDisplayName(ing)
+				));
+				await this.saveDayPlan();
+				this.renderContent();
+			}),
 		});
-		addMealBtn.addEventListener("click", () => this.openAddMealEntryModal(slot));
-		addIngBtn.addEventListener("click", () => {
-			ingPicker.classList.toggle("hidden");
-			if (!ingPicker.classList.contains("hidden")) {
-				const input = ingPicker.querySelector("input");
-				input?.focus();
-			}
+		mountIconButton(slotActions, {
+			label: "Add meal",
+			icon: "cooking-pot",
+			title: "Search templates or create a grouped meal",
+			onClick: () => {
+				ingPicker.addClass("hidden");
+				mealPicker.classList.toggle("hidden");
+				if (!mealPicker.classList.contains("hidden")) {
+					mealPicker.querySelector<HTMLInputElement>("input[type='text']")?.focus();
+				}
+			},
 		});
 
-		addTplBtn.addEventListener("click", () => this.openTemplatePicker(slot));
+		mountIconButton(slotActions, {
+			label: "Add item",
+			icon: INGREDIENTS_VIEW_ICON,
+			cls: "diet-btn-icon-add-ingredient",
+			title: "Single loose item (banana, cola)",
+			onClick: () => {
+				mealPicker.addClass("hidden");
+				ingPicker.classList.toggle("hidden");
+				if (!ingPicker.classList.contains("hidden")) {
+					ingPicker.querySelector("input")?.focus();
+				}
+			},
+		});
 
-		const slotFooter = slotEl.createEl("div", { cls: "slot-footer" });
-		const slotMacros = calculateSlotMacros(slot, this.ingredients, true, this.ingredientServings);
-		const subtotalWrap = slotFooter.createEl("div", { cls: "slot-subtotal-wrap" });
-		this.renderMacroRow(subtotalWrap, "Slot subtotal (shown)", slotMacros, "slot-subtotal");
+		mountLogButton(slotActions, {
+			label: "Log all",
+			title: "Log all items in this meal time",
+			onClick: () => this.openLogAllModal(slot),
+		});
+
+		mountOverflowMenu(slotActions, {
+			label: `Actions for ${slot.name}`,
+			items: [
+				{
+					label: "Delete meal time",
+					icon: "trash-2",
+					danger: true,
+					confirmMessage: `Delete meal time "${slot.name}"?`,
+					onClick: () => this.deleteMealTime(slot, true),
+				},
+			],
+		});
+
+		const shownIngredientCount = slot.entries
+			.filter(e => e.show)
+			.reduce((n, e) => n + e.parts.filter(p => p.quantity > 0).length, 0);
+
+		if (shownIngredientCount > 1) {
+			const slotFooter = slotEl.createEl("div", { cls: "slot-footer" });
+			const slotMacros = calculateSlotMacros(slot, this.ingredients, true, this.ingredientServings);
+			const subtotalWrap = slotFooter.createEl("div", { cls: "slot-subtotal-wrap" });
+			this.renderMacroRow(subtotalWrap, "Meal time subtotal", slotMacros, "slot-subtotal");
+		}
 	}
 
 	private renderPlannedEntry(container: HTMLElement, slot: MealSlot, entry: SlotEntry) {
@@ -1124,8 +1452,6 @@ export class MealPlanner {
 			label: "Log entry",
 			onClick: () => this.openLogEntryModal(slot, entry),
 		});
-		const moveBtn = entryActions.createEl("button", { cls: "entry-action-btn", text: "move" });
-		moveBtn.addEventListener("click", () => this.openMoveEntryModal(slot, entry));
 		mountDeleteButton(entryActions, {
 			label: "Delete entry",
 			confirmMessage: `Delete "${entry.name}"?`,
@@ -1148,20 +1474,60 @@ export class MealPlanner {
 			await this.saveDayPlan();
 		});
 
+		const servingsWrap = entryHeader.createEl("div", { cls: "entry-servings-wrap entry-servings-badge-wrap" });
+		servingsWrap.createEl("span", { cls: "entry-servings-label", text: "×" });
+		const servingsInput = servingsWrap.createEl("input", {
+			type: "number",
+			cls: "entry-servings-input entry-servings-badge",
+			attr: { min: "0.01", step: "1", title: "Meal count (macros only)", "aria-label": "Meal count" }
+		}) as HTMLInputElement;
+		servingsInput.value = String(getEntryServings(entry));
+		const applyServings = async () => {
+			const next = parseServingsValue(servingsInput.value);
+			if (next === null) {
+				servingsInput.value = String(getEntryServings(entry));
+				new Notice("Count must be a positive number");
+				return;
+			}
+			setEntryServings(entry, next);
+			await this.saveDayPlan();
+			this.renderContent();
+		};
+		servingsInput.addEventListener("change", () => void applyServings());
+		servingsInput.addEventListener("keydown", (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				void applyServings();
+			}
+		});
+
 		const entryActions = entryHeader.createEl("div", { cls: "entry-actions" });
 
 		const ingPicker = entryEl.createEl("div", {
 			cls: `inline-ingredient-picker hidden entry-ingredient-picker${this.pendingMealPickerEntryId === entry.id ? " pending-open" : ""}`
 		});
-		setupInlineIngredientPicker(ingPicker, this.ingredients, async (ing) => {
-			entry.parts.push(createMealPart(
-				ing.ingredient,
-				1,
-				getDefaultUnitForIngredient(ing, this.ingredientServings)
-			));
-			await this.saveDayPlan();
-			this.pendingMealPickerEntryId = entry.id;
-			this.renderContent();
+		setupInlineIngredientPicker(ingPicker, {
+			ingredients: this.ingredients,
+			onSelect: async (ing) => {
+				entry.parts.push(createMealPart(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings)
+				));
+				await this.saveDayPlan();
+				this.pendingMealPickerEntryId = entry.id;
+				this.renderContent();
+			},
+			onCreate: (query) => this.openCreateIngredientModal(query, async (ing) => {
+				entry.parts.push(createMealPart(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings)
+				));
+				await this.saveDayPlan();
+				this.pendingMealPickerEntryId = entry.id;
+				this.renderContent();
+			}),
 		});
 
 		mountIconButton(entryActions, {
@@ -1187,11 +1553,6 @@ export class MealPlanner {
 		mountOverflowMenu(entryActions, {
 			label: `Actions for ${entry.name}`,
 			items: [
-				{
-					label: "Move",
-					icon: "arrow-right-left",
-					onClick: () => this.openMoveEntryModal(slot, entry),
-				},
 				{
 					label: "Save as template",
 					icon: "layout-template",
@@ -1257,11 +1618,14 @@ export class MealPlanner {
 			: part.ingredient.replace(/_/g, " ");
 		nameCell.createEl("span", { cls: "part-ingredient-name", text: displayName });
 
-		if (part.plannedTotal !== undefined && part.plannedTotal !== part.quantity) {
-			nameCell.createEl("span", {
-				cls: "part-remaining-hint",
-				text: ` (${part.quantity} of ${part.plannedTotal} left)`
-			});
+		const stockHint = formatPartInventoryStockHint(
+			part,
+			ingredient,
+			this.inventoryLots,
+			this.ingredientServings
+		);
+		if (stockHint) {
+			nameCell.createEl("span", { cls: "part-remaining-hint", text: stockHint });
 		}
 
 		const macros = calculatePartMacros(part, this.ingredients, this.ingredientServings);
@@ -1298,9 +1662,9 @@ export class MealPlanner {
 		this.renderContent();
 	}
 
-	private async deleteSlot(slot: MealSlot, skipConfirm = false) {
+	private async deleteMealTime(slot: MealSlot, skipConfirm = false) {
 		if (!this.dayPlan) return;
-		const label = slot.status === "logged" ? "logged slot" : "slot";
+		const label = slot.status === "logged" ? "logged meal time" : "meal time";
 		if (!skipConfirm && !confirm(`Delete ${label} "${slot.name}"?`)) return;
 
 		this.dayPlan.slots = this.dayPlan.slots.filter(s => s.id !== slot.id);
@@ -1343,51 +1707,8 @@ export class MealPlanner {
 		new Notice(`Removed ${name}`);
 	}
 
-	private openAddSlotModal() {
-		const modal = new AddSlotModal(this.plugin.app, this.plugin.settings.defaultSlots, async (name, time) => {
-			if (!this.dayPlan) {
-				this.dayPlan = createEmptyDayPlan(this.getDateString(this.currentDate));
-			}
-			const newSlot = createMealSlot(name, time);
-			this.dayPlan.slots.push(newSlot);
-			await this.saveDayPlan();
-			this.renderContent();
-			new Notice(`Added slot: ${name}`);
-		});
-		modal.open();
-	}
-
-	private async insertDailySpine() {
-		const dateStr = this.getDateString(this.currentDate);
-		if (!this.dayPlan) {
-			this.dayPlan = createEmptyDayPlan(dateStr, "rest");
-		}
-
-		const spine = this.plugin.settings.dailySpine ?? { items: [] };
-		const result = applyDailySpine({
-			plan: this.dayPlan,
-			templates: this.templates.templates,
-			spine,
-			viewedDate: dateStr,
-			anchor: new Date()
-		});
-
-		await this.saveDayPlan();
-		this.renderContent();
-
-		if (result.updatedSlots.length > 0) {
-			new Notice(`Spine inserted: ${result.updatedSlots.join(", ")}`);
-		}
-		if (result.errors.length > 0) {
-			new Notice(`Spine warnings: ${result.errors.join(" · ")}`, 8000);
-		}
-		if (result.updatedSlots.length === 0 && result.errors.length === 0) {
-			new Notice("Nothing to insert — check spine settings");
-		}
-	}
-
-	private openEditLogSlotModal(slot: MealSlot) {
-		const modal = new EditLogSlotModal(
+	private openEditLogMealTimeModal(slot: MealSlot) {
+		const modal = new EditLogMealTimeModal(
 			this.plugin.app,
 			slot,
 			this.ingredients,
@@ -1406,22 +1727,27 @@ export class MealPlanner {
 				new Notice(`Updated: ${updatedSlot.name}`);
 			},
 			async () => {
-				await this.deleteSlot(slot, true);
+				await this.deleteMealTime(slot, true);
 			}
 		);
 		modal.open();
 	}
 
-	private openAddMealEntryModal(slot: MealSlot) {
-		const modal = new AddMealEntryModal(this.plugin.app, async (name) => {
-			const entry = entryFromMealName(name);
-			slot.entries.push(entry);
-			this.pendingMealPickerEntryId = entry.id;
-			await this.saveDayPlan();
-			this.renderContent();
-			new Notice(`Added meal: ${name} — now add ingredients`);
-		});
-		modal.open();
+	private async addTemplateMealToSlot(slot: MealSlot, template: MealTemplate, servings: number) {
+		slot.entries.push(entryFromTemplate(template, servings));
+		await this.saveDayPlan();
+		this.renderContent();
+		const countLabel = servings === 1 ? "" : ` ×${servings}`;
+		new Notice(`Added: ${template.name}${countLabel}`);
+	}
+
+	private async addEmptyMealToSlot(slot: MealSlot, name: string) {
+		const entry = entryFromMealName(name);
+		slot.entries.push(entry);
+		this.pendingMealPickerEntryId = entry.id;
+		await this.saveDayPlan();
+		this.renderContent();
+		new Notice(`Added meal: ${name} — add ingredients below`);
 	}
 
 	private openSaveAsTemplate(entry: SlotEntry) {
@@ -1462,42 +1788,9 @@ export class MealPlanner {
 		modal.open();
 	}
 
-	private openTemplateBrowser(onPick?: (template: MealTemplate) => Promise<void>) {
+	private openTemplateBrowser(onPick?: (template: MealTemplate, servings: number) => Promise<void>) {
 		const modal = new TemplateBrowserModal(this.plugin.app, this.plugin, {
 			onPick: onPick
-		});
-		modal.open();
-	}
-
-	private openTemplatePicker(slot: MealSlot) {
-		const modal = new TemplatePickerModal(
-			this.plugin.app,
-			this.templates.templates,
-			async (template) => {
-				slot.entries.push(entryFromTemplate(template));
-				await this.saveDayPlan();
-				this.renderContent();
-				new Notice(`Added: ${template.name}`);
-			},
-			() => this.openAddMealEntryModal(slot),
-			() => this.openTemplateBrowser(async (template) => {
-				slot.entries.push(entryFromTemplate(template));
-				await this.saveDayPlan();
-				this.renderContent();
-				new Notice(`Added: ${template.name}`);
-			})
-		);
-		modal.open();
-	}
-
-	private openMoveEntryModal(fromSlot: MealSlot, entry: SlotEntry) {
-		const plannedSlots = (this.dayPlan?.slots.filter(s => s.status === "planned" && s.id !== fromSlot.id) || []);
-		const modal = new MoveEntryModal(this.plugin.app, entry.name, plannedSlots, async (toSlotId, newName) => {
-			if (!this.dayPlan) return;
-			this.dayPlan = moveEntry(this.dayPlan, fromSlot.id, entry.id, toSlotId, newName);
-			await this.saveDayPlan();
-			this.renderContent();
-			new Notice(`Moved: ${entry.name}`);
 		});
 		modal.open();
 	}
@@ -1509,6 +1802,7 @@ export class MealPlanner {
 			slot,
 			entry,
 			this.ingredients,
+			this.ingredientServings,
 			this.inventoryLots,
 			this.dayPlan,
 			partIndex,
@@ -1525,7 +1819,8 @@ export class MealPlanner {
 				this.renderContent();
 				new Notice(`Logged: ${entry.name}`);
 				warnings.forEach(w => new Notice(w, 5000));
-			}
+			},
+			this.getDayRolloverMinutes()
 		);
 		modal.open();
 	}
@@ -1536,6 +1831,7 @@ export class MealPlanner {
 			this.plugin.app,
 			slot,
 			this.ingredients,
+			this.ingredientServings,
 			this.inventoryLots,
 			this.dayPlan,
 			async (plan, lots, warnings, updateInventory) => {
@@ -1551,7 +1847,8 @@ export class MealPlanner {
 				this.renderContent();
 				new Notice(`Logged all: ${slot.name}`);
 				warnings.forEach(w => new Notice(w, 5000));
-			}
+			},
+			this.getDayRolloverMinutes()
 		);
 		modal.open();
 	}
@@ -1594,9 +1891,10 @@ export class MealPlanner {
 
 		let md = `# Meal Log - ${dateStr} (${dayType})\n\n`;
 
+		const rollover = this.getDayRolloverMinutes();
 		const loggedSlots = plan.slots
 			.filter(s => s.status === "logged")
-			.sort((a, b) => this.compareSlotTimes(a.loggedAt, b.loggedAt));
+			.sort((a, b) => compareLoggedTimesOnDietDay(a.loggedAt, b.loggedAt, rollover));
 		const plannedSlots = plan.slots
 			.filter(s => s.status === "planned")
 			.sort((a, b) => this.compareSlotTimes(a.plannedTime, b.plannedTime));
@@ -1604,7 +1902,8 @@ export class MealPlanner {
 		if (loggedSlots.length > 0) {
 			md += `## Logged\n\n`;
 			for (const slot of loggedSlots) {
-				md += `### ${slot.name} (${slot.loggedAt || "?"})\n`;
+				const timeLabel = formatLoggedTimeOnDietDay(slot.loggedAt, rollover);
+				md += `### ${resolveLoggedSlotDisplayName(slot, this.ingredients)} (${timeLabel})\n`;
 				md += this.generateSlotMarkdown(slot);
 			}
 		}
@@ -1643,14 +1942,14 @@ export class MealPlanner {
 
 		for (const entry of slot.entries) {
 			if (!entry.show) continue;
-			md += `**${entry.name}**\n\n`;
+			md += `**${resolveSlotEntryDisplayName(entry, this.ingredients)}**\n\n`;
 
 			md += `| Ingredient | kcal | P | F | C | Fb |\n`;
 			md += `|---|---:|---:|---:|---:|---:|\n`;
 
 			for (const part of entry.parts) {
 				const macros = calculatePartMacros(part, this.ingredients, this.ingredientServings);
-				const name = `${part.quantity}${part.unit ? " " + part.unit : "×"} ${part.ingredient}`;
+				const name = formatPartDisplayLine(part, this.ingredients, this.ingredientServings);
 				if (macros) {
 					md += `| ${name} | ${formatMacroValue(macros.kcal, 0)} | ${formatMacroValue(macros.protein)} | ${formatMacroValue(macros.fat)} | ${formatMacroValue(macros.carbs)} | ${formatMacroValue(macros.fiber)} |\n`;
 				} else {

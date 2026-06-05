@@ -1,0 +1,68 @@
+ingredient,unit,kcal,protein_g,fat_g,carbs_g,fiber_g,notes,skip_use_first,nutrition_base,nutrition_per,default_serving_id,abv_pct,display_name
+apple_cider_vinegar,100ml,3,0,0,0.1,0,"Negligible macros at typical sauce volumes. Use in tzatziki-style yogurt sauce, dressings, marinades. Acid lever for taste, not nutrition.",,ml,100,ml,,Apple Cider Vinegar
+apple_juice,100ml,110,0.3,0.3,28.3,0,,,ml,100,ml,,Apple Juice
+avena_crunchy_hacendado,100g,387,13,5.8,66,9.5,Mercadona Hacendado avena crunchy; label values; saturated fat 1.0g; sugar 4.6g/100g (low); salt 0.2g; functionally equivalent to plain oats on fiber — clean Tier 1 base,,g,100,g,,Avena Crunchy (Hacendado)
+avocado,100g,160,2,15,9,7,,,g,100,small,,
+avocado_small,100ml,144,1.8,13.5,8.1,6.3,user measured: 1 small avocado = 90g edible flesh,,ml,100,ml,,
+baby_potato_raw,100g,77,2,0.1,17,2,typical values; whole-food low variance,,g,100,g,,
+banana,100g,85,1,0.3,21.7,2.5,,,g,100,small,,banana
+brocolli,100g,29,3,0.4,1.8,3,,,g,100,g,,
+burger_meat,100g,121,18.3,5.3,0,0,,,g,100,g,,
+casein,30g,120,24,0.9,2.4,,~30g scoop,,g,30,scoop,,casein
+chicken_breast_raw_hacendado,100g,108,22,1.8,0,0,Mercadona Hacendado pechuga de pollo raw; typical label values (verify next pack). Leaner than bone-in thigh (135 kcal / 18 P / 6.9 F vs 110 / 22 / 1.5). Cooking yield ~75% (250g raw → ~190g cooked); macros given for raw weight. Salt content low (~0.1g/100g). Added 2026-05-20 — new in rotation.,,g,100,g,,
+chicken_leg_bone_in_skin_on_hacendado_raw,100ml,135,18,6.9,0,0,"Mercadona muslos de pollo con hueso y piel; label values describe EDIBLE PORTION (deboned, ~skinless lean meat) per 100g raw, NOT as-purchased weight. Salt 0.26g. To compute from bone-in purchase weight, apply ~70% edible yield. Pack size varies 650–750 g (~2 legs per pack, ~325–375 g raw per leg). Example: 375 g raw bone-in → ~262 g edible → ~354 kcal / 47 P / 18 F.",,ml,100,ml,,
+chicken_thigh_bone_in_skin_on_raw,100g,210,18,15,0,0,USDA values for meat + skin (no bone) per 100g raw; NOT as-purchased weight. Apply ~70% edible yield from bone-in purchase weight. Varies ±10% by bird.,,g,100,g,,Chicken Thigh
+chocapic_cereal_dry,100g,381,6.5,4.5,77,4,Nestlé Chocapic; est. from label; 1 handful dry ~35g,,g,100,g,,
+cola_can,330ml,139,0,0,35,0,,,ml,330,ml,,Coca Cola
+dorada_beer,100ml,42,0.4,0,3.5,0,Canarian lager 4.7% ABV,,ml,100,jarra,4.7,Dorada
+dorada_especial,100ml,48,0.5,0,3.6,,,,ml,100,can,5.7,Dorada Especial
+dorada_beer_na,100ml,31,0.2,0,7.2,0,Canarian non-alcoholic; 330ml can = 102 kcal,,ml,100,ml,0.2,Dorada Sin con Limon
+dorada_tostada,100ml,54,0.6,0,4.4,0,,,ml,100,ml,,Dorada Tostada
+egg_whole_large,62g,90,6,6,0.5,0,~62g edible,,g,62,large_egg,,Egg
+egg_white_large,100g,50,11,0.2,1,0,,,g,100,large,,Egg white
+egg_yolk_large,50ml,55,2.7,4.5,0.6,0,assuming Large egg yolk is 50g,,ml,50,large,,Egg yolk large
+estrella_damm,100ml,50,0.4,0,4.2,0,,,ml,100,small_bottle,5.4,Estrella Damm
+arroz_ultracongelado_hacendado,100g,211,4.5,0.5,47,0.7,Mercadona Hacendado arroz ultracongelado (frozen rice pouch); label values; salt 0.01g; smaller than typical microwave rice pouches (250g) — note serving size when planning,,g,100,g,,Frozen Rice (Hacendado)
+grana_padano,100g,398,33,29,0,0,,,g,100,g,,
+greek_yogurt_light_hacendado,100g,60,5.8,2,4.7,0,Mercadona Hacendado yogur griego ligero (light/reduced fat); label values per 100g (user-verified 2026-05-14). ~50% more protein and ~80% less fat than full-fat natural. Preferred Tier 1 yogurt base in absence of skyr.,,g,100,g,,
+greek_yogurt_natural_hacendado,100g,129,3.9,10.8,3.9,0,Mercadona Hacendado yogur griego natural; label values; saturated fat 6.7g/100g; sugar 3.9g (no added sugar — natural lactose); salt 0.12g; calcium 141mg. NOTE: Spanish griego is unstrained — only 3.9g P/100g vs 8-10g for true strained Greek (Fage/skyr). Fat-dense relative to protein; superseded as Tier 1 base by light/skyr.,,g,100,g,,
+greek_yogurt_strawberry,100g,140.8,3.04,8,14.08,0,Mercadona Hacendado flavored portion 125g,,g,100,g,,
+heinz_baked_beans,100g,79,4.7,0.2,12.9,3.7,,,g,100,can,,Heinz Baked Beans
+honey,100g,333,0,0,79,0,,,g,100,g,,
+integral_bread,100g,70,2.9,1.21,12,2,label values per slice; salt 0.38g/slice,,g,100,slice,,integral bread
+kaiku_whey_protein_30g,100g,64,9.3,0.9,4.5,,,,g,100,bottle,,Kaiku Whey Protein 30g
+light_beer,100ml,28,0,0,3.5,0,generic light/clara beer est.; varies by brand ±20%,,ml,100,ml,,
+mandarin_peeled,100g,53,0.8,0.3,13.3,1.8,typical values; whole-food low variance,,g,100,g,,
+mcdonalds_double_qpc,100g,741,47,43,43,3,McDonald's Spain Double Quarter Pounder with Cheese; est. from label,,g,100,g,,
+mcdonalds_fries_large,100g,444,5,20,59,5,McDonald's Spain large fries; est. from label,,g,100,g,,
+mcdonalds_fries_medium,100g,330,2.8,16,41,4,,,g,100,g,,
+mcdonalds_qp,100g,521,32,27,37,2.2,,,g,100,g,,
+mixed_berries_frozen_hacendado,100g,40,0,0,6.4,5,Mercadona Hacendado frozen mixed berries (frutos rojos); 300g pack; label values for kcal/P/F/C; fiber est. ~5g (not on label) — typical raspberry/blackberry-heavy mix; sugar 6.1g/100g; salt 0.9g/100g per label (unusually high — verify next pack),,g,100,g,,
+nesquik_powder,100g,375,5,4.5,77,0,Nestlé Nesquik instant chocolate; est. from label,,g,100,g,,
+olive_oil,100ml,884,0,100,0,0,"Standard olive oil, values per 100ml",,ml,100,ml,,
+onion,100g,40,1.1,0.1,9.3,1.7,Raw onion per 100g,,g,100,g,,
+orange_peeled,100g,47,0.9,0.1,11.8,2.4,"USDA typical for fresh oranges, peeled edible portion. Large orange ~300 g peeled = 141 kcal / 2.7 P / 0.3 F / 35.4 C / 7.2 Fib. Slightly higher fiber, slightly lower carb density than mandarins.",,g,100,g,,
+Pan de fibra y sesamo Hacendado,100g,38,1.2,0.7,5.8,2.3,"Hacendado fiber & sesame cracker, 9.6g per piece",,g,100,g,,
+panceta_curada,100g,450,25,38,0,0,Mercadona sliced; varies ±15%,,g,100,g,,
+peanut_mms,100g,513,10.3,26,57,,Mars Peanut M&Ms Spain 200g share bag; per-100g label values; portion 36g = 196 kcal / 3.7P / 10F / 20C; sugar 53g/100g; sat fat 10g/100g; salt 0.11g/100g; fiber est.,,g,100,g,,
+popcorn_(green),100g,399,8.8,16,50,9,,,g,100,pack,,Popcorn (Bop)
+potato_chips_natural,100g,451,6.1,17,65,4.9,natural/plain potato crisps; label values per 100g dry. 65g bag = 293 kcal / 4P / 11F / 42.3C / 3.2Fib.,,g,100,g,,
+potato_puree_powder,100g,345,7.5,0.8,73.6,7,dry powder; liquid ratio 6:1 total — milk 2:1 + water 4:1. Standard 2-portion mix: 125g powder + 250ml semi milk + 500ml water. For 100g powder use 200ml milk + 400ml water.,,g,100,g,,
+pringles,100g,519,6.3,30,54,4,,,g,100,tube,,Pringles
+protein_pudding,100g,92,12,,,,brand-dependent,,g,100,pack,,
+red_bull,100ml,46,0.1,0,11,0,,,ml,100,ml,,
+salmon_fillet_raw,100g,208,20,13,0,0,Atlantic farmed; typical USDA values ±10% by cut,,g,100,g,,
+sardines_olive_oil_hacendado,100g,285,17,24,0.6,0,Mercadona Hacendado; 84g drained sardines + ~4g oil that clings; oil pool left in can. 0.66g salt. Halve for half-can.,,g,100,g,,
+sardines_olive_oil_hacendado_drained_per100g,100g,289,20,23,0.7,0,Mercadona Hacendado label value; per 100g of drained sardines,,g,100,g,,
+semidesnatada_milk_hacendado,100ml,47,3.2,1.5,4.8,0,"Mercadona Hacendado semidesnatada (semi-skimmed); typical Spanish 1.5% fat. User switched from whole milk 2026-05-14 to reduce fat-ceiling pressure. Use as default for shakes, puree, etc.",,ml,100,ml,,Semi-milk
+snickers_ice_cream,100g,342,6,20,33,,,,g,100,bar,,Snickers Ice Cream
+spaghetti_bontri,100g,344,12,2,68,3,Bontri brand spaghetti (not integral/whole grain); label values per 100g dry. Higher carbs and lower fiber than integral (68g C / 3g Fib vs 62g C / 10g Fib per 100g). 175g serving = 602 kcal / 21P / 3.5F / 119C / 5.25Fib.,,g,100,g,,Spaghetti (Bontri)
+integral_spaghetti_dry,100g,345,13.5,2.4,62,10,,,g,100,g,,Spaghetti Integral (dry)
+sugar_white,4g,16,0,0,4,0,,,g,4,g,,sugar white
+tomato_frito,100g,81,1.4,3,11.6,0,standard Spanish tomato frito (fried tomato sauce); label values,,g,100,g,,
+tropical_limon_beer,100ml,38,0,0,6.3,0,Tropical Limón 2% ABV; label values per 330ml can (124 kcal / 20.8g C / 15.5g sugars — sugars are a subset of carbs not an addition); per-100ml computed. ~36 kcal from alcohol + ~83 kcal from carbs = ~119; 5 kcal gap is label rounding. Full can = 124 kcal / 0P / 0F / 20.8C.,,ml,100,ml,,
+trufo_almendrado,100g,336.25,5.25,23.75,25,,,,g,100,unit,,Trufo almendrado
+tuna_olive_oil_hacendado_drained,100g,245,21,18,0.9,0,Mercadona Hacendado label value; per 100g drained. 0.9g salt.,,g,100,g,,
+whey,30g,110,24,3,4.8,,~30g scoop,,g,30,scoop,,Whey
+white_toast_blanco,100ml,80,2.5,1,15,0.5,standard white sandwich toast (Blanco/Bimbo style); est. from label,,ml,100,ml,,
+whole_milk,100ml,60,3,3.5,4.8,0,,,ml,100,ml,,

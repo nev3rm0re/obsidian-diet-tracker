@@ -1,6 +1,31 @@
 # Diet Tracker MCP Server
 
-MCP (Model Context Protocol) server that exposes diet tracking tools to Claude Desktop, Claude Code, and other MCP-compatible clients.
+MCP (Model Context Protocol) server that exposes diet tracking tools to **Claude Desktop** and **Claude Code**.
+
+## End users (installed plugin)
+
+If you installed Diet Tracker from Obsidian Community Plugins (or `yarn deploy`), the MCP server is bundled at:
+
+`.obsidian/plugins/diet-tracker/mcp-server/`
+
+**Setup:** Obsidian → **Settings → Diet Tracker → AI / MCP Setup**, or read `MCP-SETUP.md` in the plugin folder.
+
+**Claude agent skill:** [`diet-tracker-mcp/SKILL.md`](./diet-tracker-mcp/SKILL.md) (tool-only instructions for connected agents). Install guide: [`diet-tracker-mcp/SKILL.example.md`](./diet-tracker-mcp/SKILL.example.md).
+
+No separate `yarn install` required — production dependencies ship in the release zip.
+
+---
+
+## Developers (this repo)
+
+```bash
+yarn install
+yarn build:mcp    # from repo root — esbuild bundle with @diet-tracker/core
+```
+
+Domain logic lives in `packages/diet-core/` — the MCP server imports `@diet-tracker/core` and bundles it into `dist/index.js`. Do not add duplicate calculators under `mcp-server/src/`.
+
+Or from repo root: `yarn build:all` / `yarn release`.
 
 ## Features
 
@@ -10,14 +35,6 @@ MCP (Model Context Protocol) server that exposes diet tracking tools to Claude D
 - **Target Management**: Set and track macro targets for different phases (cut, bulk, etc.)
 - **Inventory Awareness**: Track ingredient inventory
 
-## Installation
-
-```bash
-cd mcp-server
-yarn install
-yarn build
-```
-
 ## Configuration
 
 ### Environment Variables
@@ -26,12 +43,12 @@ yarn build
 |----------|---------|-------------|
 | `VAULT_PATH` | `~/Obsidian` | Path to your Obsidian vault |
 | `INGREDIENTS_PATH` | `Persona/Diet/ingredients.csv` | Relative path to ingredients database |
+| `INGREDIENT_SERVINGS_PATH` | `Persona/Diet/ingredient-servings.csv` | Custom log units (slice, can, glass, …) — **required for correct macros** |
 | `MEALS_BASE_PATH` | `Persona/Diet/days` | Relative path to meal plan directory |
 | `TARGETS_PATH` | `Persona/Diet/targets.csv` | Relative path to targets file |
 | `WEIGHTS_PATH` | `Persona/Diet/weights.csv` | Relative path to weights file |
-| `INVENTORY_PATH` | `Persona/Diet/inventory.csv` | Legacy flat inventory (deprecated) |
 | `INVENTORY_LOTS_PATH` | `Persona/Diet/inventory-lots.csv` | Inventory lots linked to ingredients |
-| `PLUGIN_DATA_PATH` | `{VAULT_PATH}/.obsidian/plugins/obsidian-diet-tracker/data.json` | Plugin settings JSON (daily spine config). Override if your plugin data lives elsewhere. |
+| `PLUGIN_DATA_PATH` | `{VAULT_PATH}/.obsidian/plugins/diet-tracker/data.json` | Plugin settings JSON (daily spine, paths). Override if your plugin data lives elsewhere. |
 
 ### Claude Desktop
 
@@ -74,7 +91,9 @@ Add to your workspace's `.cursor/mcp.json` or global MCP config:
 ### Meal Planning
 
 #### `get_day_plan`
-Get meal plan for a specific date with calculated macros.
+Get meal plan for a specific date with calculated macros (uses `ingredient-servings.csv` via `@diet-tracker/core`).
+
+**Totals:** use `totals.eatenNumbers` for numeric eaten macros (matches Obsidian Today). `totals.eaten` is formatted strings for display.
 
 ```
 Arguments:
@@ -82,12 +101,12 @@ Arguments:
 ```
 
 #### `add_meal_slot`
-Add a new meal slot to a day's plan.
+Add a new **meal time** to a day's plan.
 
 ```
 Arguments:
   date: string (optional) - Date in YYYY-MM-DD format
-  name: string (required) - Slot name (e.g., "Breakfast", "Lunch")
+  name: string (required) - Meal time name (e.g., "Breakfast", "Lunch")
   plannedTime: string (optional) - Planned time (e.g., "08:30")
 ```
 
@@ -232,6 +251,16 @@ Arguments:
   search: string (optional) - Filter ingredients by name
 ```
 
+#### `get_ingredient_servings`
+List log units (servings) per ingredient — slice, can, scoop, 100g, etc. Each row maps quantity to grams or milliliters.
+
+```
+Arguments:
+  ingredient: string (optional) - Filter by ingredient id or substring
+```
+
+Resource: `diet://ingredient-servings`
+
 #### `add_ingredient`
 Add a new ingredient to the database.
 
@@ -357,31 +386,37 @@ Arguments:
 ### Inventory Lots
 
 #### `get_inventory_lots`
-Get inventory lots with expiry urgency, optionally filtered.
+Get inventory lots, optionally filtered.
 
 ```
 Arguments:
   ingredient_id: string (optional) - Filter by ingredient
-  expiring_only: boolean (optional) - Use-first lots: dated expiry within 3 days + open/leftover packs
+  remind_due: boolean (optional) - Only lots with remind_on on or before today
   in_stock_only: boolean (optional) - Exclude zero-quantity lots (default true)
 ```
 
-Returns `{ count, total_in_file, in_stock_count, filter, lots[], hint? }`. Call **without** `expiring_only` for the full pantry list.
+Returns `{ count, total_in_file, in_stock_count, filter, lots[] }`.
+
+#### `get_inventory_overview`
+Dashboard view: in-stock lots plus common missing items (used or planned in recent days).
+
+```
+Arguments:
+  sort: "frequency" | "macro" | "upcoming" (optional) - Default frequency
+  days: number (optional) - Lookback/lookahead window (default 7)
+```
 
 #### `add_inventory_lot`
-Add a new inventory lot linked to an ingredient.
+Add a new inventory lot.
 
 ```
 Arguments:
   ingredient_id: string (required)
-  label: string (required)
-  state: "closed" | "open" | "leftover" (optional)
-  quantity: number (optional)
-  unit: string (optional)
-  expiry_date: string (optional) - YYYY-MM-DD
-  opened_date: string (optional) - YYYY-MM-DD
-  days_after_open: number (optional)
+  quantity: number (required)
+  unit: string (required)
+  label: string (optional) - Defaults from ingredient id
   notes: string (optional)
+  remind_on: string (optional) - YYYY-MM-DD reminder for fractional/open lots
 ```
 
 #### `update_inventory_lot`
@@ -390,7 +425,26 @@ Update an existing lot by ID.
 ```
 Arguments:
   id: string (required)
-  (any lot fields to update)
+  ingredient_id, quantity, unit, label, notes, remind_on (optional)
+```
+
+#### `delete_inventory_lot`
+Delete a lot by ID.
+
+```
+Arguments:
+  id: string (required)
+```
+
+#### `preview_log_inventory`
+Preview inventory deductions for logging (no writes).
+
+```
+Arguments:
+  date: string (optional)
+  slotId or slotName (required)
+  entryId or entryName (optional) - Omit to preview whole slot
+  partIndex, quantity (optional)
 ```
 
 #### `link_lot_to_ingredient`
@@ -402,6 +456,73 @@ Arguments:
   ingredient_id: string (required)
 ```
 
+### Shopping
+
+#### `get_shopping_list`
+Get current shopping list items.
+
+#### `add_to_shopping_list`
+Add or merge quantity for an ingredient.
+
+```
+Arguments:
+  ingredient_id, quantity, unit (required)
+  notes: string (optional)
+```
+
+#### `remove_shopping_list_item`
+Remove item by shopping list id.
+
+```
+Arguments:
+  id: string (required)
+```
+
+#### `restock_from_shopping`
+Move shopping item into inventory (merges same ingredient+unit lots).
+
+```
+Arguments:
+  id: string (required) - Shopping list item id
+  label: string (optional) - Lot label override
+```
+
+#### `generate_shopping_list_from_plans`
+Build items from planned meals in a date range and merge into the list.
+
+```
+Arguments:
+  start, end: string (required) - YYYY-MM-DD
+```
+
+### Day plan presets
+
+#### `get_day_plan_presets`
+List rest/training day plan templates.
+
+#### `apply_day_plan_preset`
+Insert preset meal times into a day plan.
+
+```
+Arguments:
+  date, presetId: string (required)
+  replaceExisting: boolean (optional) - Remove planned slots first (keeps logged)
+```
+
+Resource: `diet://day-plan-presets`
+
+### Reporting
+
+#### `get_period_report`
+Period summary with daily eaten macros, weight trend, ingredient usage, and macro contributors.
+
+```
+Arguments:
+  start, end: string (required) - YYYY-MM-DD
+```
+
+Returns `{ report, contributors }` where `contributors` lists top protein/carb/fat sources.
+
 ## Resources
 
 The server also exposes these read-only resources:
@@ -411,6 +532,7 @@ The server also exposes these read-only resources:
 - `diet://inventory-lots` - All inventory lots
 - `diet://today` - Today's meal plan
 - `diet://coach-context` - Coach bootstrap snapshot (targets, history, spine)
+- `diet://day-plan-presets` - Rest/training day plan templates
 
 ## Example Usage
 

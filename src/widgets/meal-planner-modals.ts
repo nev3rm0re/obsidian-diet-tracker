@@ -1,19 +1,77 @@
 import { Modal, Notice } from "obsidian";
-import type { DayPlan, MealPart, MealSlot, MealTemplate, SlotEntry } from "../utils/meals-json";
-import type { Ingredient } from "../utils/ingredients-csv";
-import type { IngredientServingRow } from "../utils/ingredient-servings-csv";
-import type { InventoryLot } from "../utils/inventory-lots-csv";
-import { previewEntryInventoryChanges, type InventoryChange } from "../utils/inventory-resolver";
-import { applyLogAllRemainingInSlot, applyLogEntry, moveEntry } from "../utils/log-entry";
-import { getIngredientDisplayName } from "../utils/ingredient-display";
-import { mountPartUnitControls } from "../utils/part-unit-control";
+import type { DayPlan, MealPart, MealSlot, MealTemplate, SlotEntry } from "@diet-tracker/core";
+import type { Ingredient } from "@diet-tracker/core";
+import type { IngredientServingRow } from "@diet-tracker/core";
+import type { InventoryLot } from "@diet-tracker/core";
+import { previewEntryInventoryChanges, previewSlotInventoryChanges, hasInventoryForParts, formatInventoryChange, type InventoryChange } from "@diet-tracker/core";
+import { applyLogAllRemainingInSlot, applyLogEntry, applyQuickLog, moveEntry } from "@diet-tracker/core";
+import { createMealPart, scaleMealParts, getDefaultUnitForIngredient, formatLocalTimeHHmm } from "@diet-tracker/core";
+import {
+	formatPartDisplayLine,
+	getIngredientDisplayName,
+	ingredientIdFromDisplayName,
+	resolveIngredientDisplayName,
+	resolveSlotEntryDisplayName,
+} from "@diet-tracker/core";
+import { formatPartUnitDisplay } from "@diet-tracker/core";
+import { mountPartUnitControls } from "@diet-tracker/core";
 import { mountDeleteButton } from "../ui/diet-actions";
+import { parseServingsValue } from "@diet-tracker/core";
+
+export function mountServingsInput(
+	container: HTMLElement,
+	options: { label?: string; value?: number; inputCls?: string }
+): HTMLInputElement {
+	const wrap = container.createEl("div", { cls: "servings-input-wrap" });
+	wrap.createEl("span", { cls: "servings-input-label", text: options.label ?? "Count" });
+	const input = wrap.createEl("input", {
+		type: "number",
+		cls: options.inputCls ?? "servings-input",
+		attr: { min: "0.01", step: "1", "aria-label": options.label ?? "Count" }
+	}) as HTMLInputElement;
+	input.value = String(options.value ?? 1);
+	return input;
+}
+
+export function readServingsInput(input: HTMLInputElement): number | null {
+	return parseServingsValue(input.value);
+}
+
+export interface InlineIngredientPickerOptions {
+	ingredients: Ingredient[];
+	onSelect: (ing: Ingredient) => void;
+	/** Opens the ingredient form modal when search has no match (e.g. Plan "+ item"). */
+	onCreate?: (query: string) => void;
+}
+
+function ingredientMatchesQuery(ing: Ingredient, normalized: string): boolean {
+	const id = ing.ingredient.toLowerCase();
+	const display = getIngredientDisplayName(ing).toLowerCase();
+	return id.includes(normalized) || display.includes(normalized);
+}
+
+function hasExactIngredientMatch(ingredients: Ingredient[], query: string): boolean {
+	const trimmed = query.trim();
+	if (!trimmed) return true;
+	const normalized = trimmed.toLowerCase();
+	const derivedId = ingredientIdFromDisplayName(trimmed);
+	return ingredients.some(i => {
+		const id = i.ingredient.toLowerCase();
+		const display = getIngredientDisplayName(i).toLowerCase();
+		return (
+			id === normalized ||
+			display === normalized ||
+			(derivedId !== "" && i.ingredient === derivedId)
+		);
+	});
+}
 
 export function setupInlineIngredientPicker(
 	container: HTMLElement,
-	ingredients: Ingredient[],
-	onSelect: (ing: Ingredient) => void
+	options: InlineIngredientPickerOptions
 ) {
+	const { ingredients, onSelect, onCreate } = options;
+
 	const searchGroup = container.createEl("div", { cls: "input-group" });
 	searchGroup.createEl("label", { text: "Search ingredient" });
 	const searchInput = searchGroup.createEl("input", { type: "text" }) as HTMLInputElement;
@@ -21,15 +79,24 @@ export function setupInlineIngredientPicker(
 
 	const resultsContainer = container.createEl("div", { cls: "search-results hidden" });
 
+	const clearAfterPick = () => {
+		searchInput.value = "";
+		resultsContainer.empty();
+		resultsContainer.addClass("hidden");
+		searchInput.focus();
+	};
+
 	const renderResults = (query: string) => {
 		resultsContainer.empty();
 		const normalized = query.toLowerCase().trim();
 		const filtered = normalized
-			? ingredients.filter(i => i.ingredient.toLowerCase().includes(normalized))
+			? ingredients.filter(i => ingredientMatchesQuery(i, normalized))
 			: ingredients;
 		const toShow = filtered.slice(0, 10);
+		const showCreate =
+			Boolean(normalized && onCreate && !hasExactIngredientMatch(ingredients, query));
 
-		if (toShow.length === 0) {
+		if (toShow.length === 0 && !showCreate) {
 			resultsContainer.addClass("hidden");
 			return;
 		}
@@ -38,14 +105,131 @@ export function setupInlineIngredientPicker(
 
 		for (const ing of toShow) {
 			const item = resultsContainer.createEl("div", { cls: "ingredient-result" });
-			item.createEl("span", { cls: "ing-name", text: ing.ingredient.replace(/_/g, " ") });
+			item.createEl("span", { cls: "ing-name", text: getIngredientDisplayName(ing) });
 			item.createEl("span", { cls: "ing-unit", text: ing.unit });
 			item.addEventListener("click", () => {
 				onSelect(ing);
-				searchInput.value = "";
-				resultsContainer.empty();
-				resultsContainer.addClass("hidden");
-				searchInput.focus();
+				clearAfterPick();
+			});
+		}
+
+		if (showCreate) {
+			const label = query.trim();
+			const createItem = resultsContainer.createEl("div", {
+				cls: "ingredient-result ingredient-result-create",
+			});
+			createItem.createEl("span", { cls: "ing-name", text: `Create "${label}"…` });
+			createItem.createEl("span", { cls: "ing-unit", text: "new ingredient" });
+			createItem.addEventListener("click", () => {
+				onCreate!(label);
+				clearAfterPick();
+			});
+		}
+
+		if (filtered.length > 10) {
+			resultsContainer.createEl("div", {
+				cls: "more-results",
+				text: `…and ${filtered.length - 10} more`,
+			});
+		}
+	};
+
+	searchInput.addEventListener("input", () => renderResults(searchInput.value));
+	searchInput.addEventListener("focus", () => renderResults(searchInput.value));
+}
+
+export interface InlineMealPickerOptions {
+	templates: MealTemplate[];
+	onSelectTemplate: (template: MealTemplate, servings: number) => void | Promise<void>;
+	onCreateMeal: (name: string) => void | Promise<void>;
+	onOpenBrowser?: () => void;
+}
+
+function templateMatchesQuery(template: MealTemplate, normalized: string): boolean {
+	return template.name.toLowerCase().includes(normalized);
+}
+
+function hasExactTemplateMatch(templates: MealTemplate[], query: string): boolean {
+	const normalized = query.trim().toLowerCase();
+	if (!normalized) return true;
+	return templates.some(t => t.name.toLowerCase() === normalized);
+}
+
+function templatePartsSummary(template: MealTemplate): string {
+	if (template.parts.length === 0) return "empty template";
+	return template.parts
+		.map(p => p.ingredient.replace(/_/g, " "))
+		.slice(0, 3)
+		.join(", ") + (template.parts.length > 3 ? "…" : "");
+}
+
+export function setupInlineMealPicker(container: HTMLElement, options: InlineMealPickerOptions) {
+	const { templates, onSelectTemplate, onCreateMeal, onOpenBrowser } = options;
+
+	const searchGroup = container.createEl("div", { cls: "input-group" });
+	searchGroup.createEl("label", { text: "Search meal or template" });
+	const searchInput = searchGroup.createEl("input", { type: "text" }) as HTMLInputElement;
+	searchInput.placeholder = "Type to search templates or create a meal…";
+
+	const countRow = container.createEl("div", { cls: "meal-picker-count-row" });
+	const servingsInput = mountServingsInput(countRow, {
+		label: "Count",
+		inputCls: "servings-input servings-input--compact"
+	});
+
+	const resultsContainer = container.createEl("div", { cls: "search-results hidden" });
+
+	const clearAfterPick = () => {
+		searchInput.value = "";
+		resultsContainer.empty();
+		resultsContainer.addClass("hidden");
+		searchInput.focus();
+	};
+
+	const renderResults = (query: string) => {
+		resultsContainer.empty();
+		const normalized = query.toLowerCase().trim();
+		const filtered = normalized
+			? templates.filter(t => templateMatchesQuery(t, normalized))
+			: templates;
+		const toShow = filtered.slice(0, 10);
+		const showCreate = Boolean(normalized && !hasExactTemplateMatch(templates, query));
+
+		if (toShow.length === 0 && !showCreate) {
+			resultsContainer.addClass("hidden");
+			return;
+		}
+
+		resultsContainer.removeClass("hidden");
+
+		for (const template of toShow) {
+			const item = resultsContainer.createEl("div", { cls: "meal-result" });
+			item.createEl("span", { cls: "meal-result-name", text: template.name });
+			item.createEl("span", {
+				cls: "meal-result-meta",
+				text: templatePartsSummary(template)
+			});
+			item.addEventListener("click", async () => {
+				const servings = readServingsInput(servingsInput);
+				if (servings === null) {
+					new Notice("Enter a valid count (positive number)");
+					return;
+				}
+				await onSelectTemplate(template, servings);
+				clearAfterPick();
+			});
+		}
+
+		if (showCreate) {
+			const label = query.trim();
+			const createItem = resultsContainer.createEl("div", {
+				cls: "meal-result meal-result-create"
+			});
+			createItem.createEl("span", { cls: "meal-result-name", text: `Create "${label}"…` });
+			createItem.createEl("span", { cls: "meal-result-meta", text: "new meal" });
+			createItem.addEventListener("click", async () => {
+				await onCreateMeal(label);
+				clearAfterPick();
 			});
 		}
 
@@ -59,34 +243,42 @@ export function setupInlineIngredientPicker(
 
 	searchInput.addEventListener("input", () => renderResults(searchInput.value));
 	searchInput.addEventListener("focus", () => renderResults(searchInput.value));
+
+	if (onOpenBrowser) {
+		const footer = container.createEl("div", { cls: "meal-picker-footer" });
+		footer.createEl("button", {
+			cls: "meal-picker-browser-link",
+			text: "Browse all templates →"
+		}).addEventListener("click", () => onOpenBrowser());
+	}
 }
 
-export class AddSlotModal extends Modal {
-	private defaultSlots: { name: string; suggestedTime: string }[];
+export class AddMealTimeModal extends Modal {
+	private defaultMealTimes: { name: string; suggestedTime: string }[];
 	private onSave: (name: string, time: string) => Promise<void>;
 
-	constructor(app: any, defaultSlots: { name: string; suggestedTime: string }[], onSave: (name: string, time: string) => Promise<void>) {
+	constructor(app: any, defaultMealTimes: { name: string; suggestedTime: string }[], onSave: (name: string, time: string) => Promise<void>) {
 		super(app);
-		this.defaultSlots = defaultSlots;
+		this.defaultMealTimes = defaultMealTimes;
 		this.onSave = onSave;
 	}
 
 	onOpen() {
 		const { contentEl } = this;
-		contentEl.addClass("add-slot-modal");
-		contentEl.createEl("h2", { text: "Add Meal Slot" });
+		contentEl.addClass("add-meal-time-modal");
+		contentEl.createEl("h2", { text: "Add meal time" });
 
-		const form = contentEl.createEl("div", { cls: "slot-form" });
+		const form = contentEl.createEl("div", { cls: "meal-time-form" });
 		const presetGroup = form.createEl("div", { cls: "input-group" });
 		presetGroup.createEl("label", { text: "Quick select" });
 		const presetSelect = presetGroup.createEl("select") as HTMLSelectElement;
 		presetSelect.createEl("option", { value: "", text: "-- Custom --" });
-		for (const slot of this.defaultSlots) {
-			presetSelect.createEl("option", { value: slot.name, text: `${slot.name} (${slot.suggestedTime})` });
+		for (const preset of this.defaultMealTimes) {
+			presetSelect.createEl("option", { value: preset.name, text: `${preset.name} (${preset.suggestedTime})` });
 		}
 
 		const nameGroup = form.createEl("div", { cls: "input-group" });
-		nameGroup.createEl("label", { text: "Slot name *" });
+		nameGroup.createEl("label", { text: "Meal time name *" });
 		const nameInput = nameGroup.createEl("input", { type: "text" }) as HTMLInputElement;
 
 		const timeGroup = form.createEl("div", { cls: "input-group" });
@@ -94,7 +286,7 @@ export class AddSlotModal extends Modal {
 		const timeInput = timeGroup.createEl("input", { type: "time" }) as HTMLInputElement;
 
 		presetSelect.addEventListener("change", () => {
-			const selected = this.defaultSlots.find(s => s.name === presetSelect.value);
+			const selected = this.defaultMealTimes.find(s => s.name === presetSelect.value);
 			if (selected) {
 				nameInput.value = selected.name;
 				timeInput.value = selected.suggestedTime;
@@ -102,59 +294,16 @@ export class AddSlotModal extends Modal {
 		});
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-		const saveBtn = actions.createEl("button", { cls: "mod-cta", text: "Add Slot" });
+		const saveBtn = actions.createEl("button", { cls: "mod-cta", text: "Add meal time" });
 		saveBtn.addEventListener("click", async () => {
 			if (!nameInput.value.trim()) {
-				new Notice("Slot name is required");
+				new Notice("Meal time name is required");
 				return;
 			}
 			await this.onSave(nameInput.value.trim(), timeInput.value.trim());
 			this.close();
 		});
 		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
-	}
-
-	onClose() {
-		this.contentEl.empty();
-	}
-}
-
-export class AddMealEntryModal extends Modal {
-	constructor(
-		app: any,
-		private onSave: (name: string) => Promise<void>
-	) {
-		super(app);
-	}
-
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.addClass("add-meal-entry-modal");
-		contentEl.createEl("h2", { text: "Add Meal" });
-		contentEl.createEl("p", {
-			cls: "modal-hint",
-			text: "Group ingredients under one name (e.g. Whey shake). Add ingredients after creating."
-		});
-
-		const form = contentEl.createEl("div", { cls: "input-group" });
-		form.createEl("label", { text: "Meal name" });
-		const nameInput = form.createEl("input", { type: "text" }) as HTMLInputElement;
-		nameInput.placeholder = "e.g., Whey shake, Breakfast";
-
-		const actions = contentEl.createEl("div", { cls: "modal-actions" });
-		actions.createEl("button", { cls: "mod-cta", text: "Add meal" }).addEventListener("click", async () => {
-			if (!nameInput.value.trim()) {
-				new Notice("Meal name is required");
-				return;
-			}
-			await this.onSave(nameInput.value.trim());
-			this.close();
-		});
-		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
-		nameInput.addEventListener("keydown", (e) => {
-			if (e.key === "Enter") actions.querySelector(".mod-cta")?.dispatchEvent(new Event("click"));
-		});
-		nameInput.focus();
 	}
 
 	onClose() {
@@ -208,66 +357,6 @@ export class SaveAsTemplateModal extends Modal {
 	}
 }
 
-export class TemplatePickerModal extends Modal {
-	constructor(
-		app: any,
-		private templates: MealTemplate[],
-		private onPick: (template: MealTemplate) => Promise<void>,
-		private onCreateMeal?: () => void,
-		private onOpenBrowser?: () => void
-	) {
-		super(app);
-	}
-
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.addClass("template-picker-modal");
-		contentEl.createEl("h2", { text: "Add from Template" });
-
-		const links = contentEl.createEl("div", { cls: "template-picker-links" });
-		if (this.onOpenBrowser) {
-			links.createEl("button", { cls: "template-picker-link", text: "Open template browser →" })
-				.addEventListener("click", () => {
-					this.close();
-					this.onOpenBrowser?.();
-				});
-		}
-
-		if (this.templates.length === 0) {
-			contentEl.createEl("p", {
-				cls: "modal-hint",
-				text: "No templates yet. Open the template browser to create meals in advance."
-			});
-			if (this.onCreateMeal) {
-				contentEl.createEl("button", { cls: "mod-cta", text: "+ Create meal instead" })
-					.addEventListener("click", () => {
-						this.close();
-						this.onCreateMeal?.();
-					});
-			}
-			return;
-		}
-
-		const list = contentEl.createEl("div", { cls: "template-list" });
-		for (const template of this.templates) {
-			const item = list.createEl("div", { cls: "template-item" });
-			item.createEl("span", { cls: "template-name", text: template.name });
-			const partsLabel = template.parts
-				.map(p => p.ingredient.replace(/_/g, " "))
-				.join(", ");
-			item.createEl("span", { cls: "template-parts", text: partsLabel || `${template.parts.length} ingredients` });
-			item.addEventListener("click", async () => {
-				await this.onPick(template);
-				this.close();
-			});
-		}
-	}
-
-	onClose() {
-		this.contentEl.empty();
-	}
-}
-
 export class MoveEntryModal extends Modal {
 	constructor(
 		app: any,
@@ -285,15 +374,15 @@ export class MoveEntryModal extends Modal {
 
 		const form = contentEl.createEl("div", { cls: "move-entry-form" });
 		const targetGroup = form.createEl("div", { cls: "input-group" });
-		targetGroup.createEl("label", { text: "Target slot" });
+		targetGroup.createEl("label", { text: "Target meal time" });
 		const select = targetGroup.createEl("select") as HTMLSelectElement;
 		for (const slot of this.plannedSlots) {
 			select.createEl("option", { value: slot.id, text: `${slot.name}${slot.plannedTime ? " (~" + slot.plannedTime + ")" : ""}` });
 		}
-		select.createEl("option", { value: "__new__", text: "+ New slot" });
+		select.createEl("option", { value: "__new__", text: "+ New meal time" });
 
 		const newNameGroup = form.createEl("div", { cls: "input-group hidden" });
-		newNameGroup.createEl("label", { text: "New slot name" });
+		newNameGroup.createEl("label", { text: "New meal time name" });
 		const newNameInput = newNameGroup.createEl("input", { type: "text" }) as HTMLInputElement;
 
 		select.addEventListener("change", () => {
@@ -304,7 +393,7 @@ export class MoveEntryModal extends Modal {
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
 		actions.createEl("button", { cls: "mod-cta", text: "Move" }).addEventListener("click", async () => {
 			if (select.value === "__new__") {
-				await this.onMove("new", newNameInput.value.trim() || "New slot");
+				await this.onMove("new", newNameInput.value.trim() || "New meal time");
 			} else {
 				await this.onMove(select.value);
 			}
@@ -324,16 +413,19 @@ export class LogEntryModal extends Modal {
 	private logQty: number;
 	private partIndex?: number;
 	private logWholeMeal: boolean;
+	private servingsCooked = 1;
 
 	constructor(
 		app: any,
 		private slot: MealSlot,
 		private entry: SlotEntry,
 		private ingredients: Ingredient[],
+		private ingredientServings: IngredientServingRow[],
 		private inventoryLots: InventoryLot[],
 		private dayPlan: DayPlan,
 		partIndex?: number,
-		private onSave?: (plan: DayPlan, lots: InventoryLot[], warnings: string[], updateInventory: boolean) => Promise<void>
+		private onSave?: (plan: DayPlan, lots: InventoryLot[], warnings: string[], updateInventory: boolean) => Promise<void>,
+		private dayRolloverMinutes: number | null = null
 	) {
 		super(app);
 		this.partIndex = partIndex;
@@ -353,14 +445,30 @@ export class LogEntryModal extends Modal {
 		const part = this.partIndex !== undefined ? this.entry.parts[this.partIndex] : this.entry.parts[0];
 		const maxQty = part?.quantity ?? 0;
 
-		contentEl.createEl("h2", { text: `Log: ${this.entry.name}` });
+		contentEl.createEl("h2", { text: `Log: ${resolveSlotEntryDisplayName(this.entry, this.ingredients)}` });
 
 		const form = contentEl.createEl("div", { cls: "log-form" });
 		const timeGroup = form.createEl("div", { cls: "input-group" });
 		timeGroup.createEl("label", { text: "Time eaten" });
 		const timeInput = timeGroup.createEl("input", { type: "time" }) as HTMLInputElement;
-		const now = new Date();
-		timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+		const useCurrentLabel = form.createEl("label", { cls: "log-inventory-toggle" });
+		const useCurrentCheckbox = useCurrentLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+		useCurrentLabel.createSpan({ text: " Use current time" });
+		const defaultTime = this.slot.plannedTime?.replace(/[^0-9:]/g, "").slice(0, 5)
+			|| this.slot.loggedAt?.replace(/[^0-9:]/g, "").slice(0, 5);
+		const setTimeValue = () => {
+			if (useCurrentCheckbox.checked) {
+				const now = new Date();
+				timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+			} else if (defaultTime) {
+				timeInput.value = defaultTime;
+			} else {
+				const now = new Date();
+				timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+			}
+		};
+		setTimeValue();
+		useCurrentCheckbox.addEventListener("change", setTimeValue);
 
 		if (this.logWholeMeal) {
 			const remainingParts = this.entry.parts.filter(p => p.quantity > 0);
@@ -368,9 +476,24 @@ export class LogEntryModal extends Modal {
 			const list = form.createEl("ul", { cls: "log-entry-parts-list" });
 			for (const remaining of remainingParts) {
 				list.createEl("li", {
-					text: `${remaining.ingredient.replace(/_/g, " ")} · ${remaining.quantity} ${remaining.unit}`
+					text: formatPartDisplayLine(remaining, this.ingredients, this.ingredientServings)
 				});
 			}
+
+			const cookedGroup = form.createEl("div", { cls: "input-group" });
+			cookedGroup.createEl("label", { text: "Servings cooked" });
+			const cookedInput = cookedGroup.createEl("input", { type: "number" }) as HTMLInputElement;
+			cookedInput.step = "0.5";
+			cookedInput.min = "1";
+			cookedInput.value = String(this.servingsCooked);
+			form.createEl("p", {
+				cls: "log-entry-hint",
+				text: "If you cooked a bigger batch, all its ingredients leave inventory now (you log one serving's calories; the rest is leftover).",
+			});
+			cookedInput.addEventListener("input", () => {
+				this.servingsCooked = Math.max(1, parseFloat(cookedInput.value) || 1);
+				this.renderInventoryPreview();
+			});
 		} else {
 			const qtyGroup = form.createEl("div", { cls: "input-group" });
 			qtyGroup.createEl("label", { text: "Quantity to log" });
@@ -380,7 +503,9 @@ export class LogEntryModal extends Modal {
 			qtyInput.max = String(maxQty);
 			form.createEl("p", {
 				cls: "log-entry-hint",
-				text: `${part?.ingredient.replace(/_/g, " ")} · ${maxQty} ${part?.unit} remaining`
+				text: part
+					? `${formatPartUnitDisplay(part, this.ingredients.find(i => i.ingredient === part.ingredient), this.ingredientServings)} remaining`
+					: "",
 			});
 
 			qtyInput.addEventListener("input", () => {
@@ -389,16 +514,26 @@ export class LogEntryModal extends Modal {
 			});
 		}
 
-		contentEl.createEl("h3", { text: "Inventory" });
-		const inventoryOptions = contentEl.createEl("div", { cls: "log-inventory-options" });
-		const updateLabel = inventoryOptions.createEl("label", { cls: "log-inventory-toggle" });
-		this.updateInventoryCheckbox = updateLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
-		this.updateInventoryCheckbox.checked = true;
-		updateLabel.createSpan({ text: " Update inventory when logging" });
-		this.updateInventoryCheckbox.addEventListener("change", () => this.renderInventoryPreview());
+		const consumedPreview = this.getPreviewConsumedParts();
+		const showInventory = hasInventoryForParts(
+			consumedPreview,
+			this.ingredients,
+			this.inventoryLots,
+			this.ingredientServings
+		);
 
-		this.inventoryPreviewEl = contentEl.createEl("div", { cls: "log-inventory-preview" });
-		this.renderInventoryPreview();
+		if (showInventory) {
+			contentEl.createEl("h3", { text: "Inventory" });
+			const inventoryOptions = contentEl.createEl("div", { cls: "log-inventory-options" });
+			const updateLabel = inventoryOptions.createEl("label", { cls: "log-inventory-toggle" });
+			this.updateInventoryCheckbox = updateLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+			this.updateInventoryCheckbox.checked = true;
+			updateLabel.createSpan({ text: " Update inventory when logging" });
+			this.updateInventoryCheckbox.addEventListener("change", () => this.renderInventoryPreview());
+
+			this.inventoryPreviewEl = contentEl.createEl("div", { cls: "log-inventory-preview" });
+			this.renderInventoryPreview();
+		}
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
 		actions.createEl("button", { cls: "mod-cta", text: "Log" }).addEventListener("click", async () => {
@@ -420,7 +555,11 @@ export class LogEntryModal extends Modal {
 				logQuantity: this.logWholeMeal ? undefined : this.logQty,
 				updateInventory,
 				ingredients: this.ingredients,
-				inventoryLots: this.inventoryLots
+				inventoryLots: this.inventoryLots,
+				servingRows: this.ingredientServings,
+				dayRolloverMinutes: this.dayRolloverMinutes,
+				inventoryDeductParts:
+					this.logWholeMeal && this.servingsCooked !== 1 ? this.getInventoryDeductParts() : undefined,
 			});
 
 			if (!result.logged) {
@@ -445,6 +584,15 @@ export class LogEntryModal extends Modal {
 		return [{ ingredient: part.ingredient, quantity: this.logQty, unit: part.unit }];
 	}
 
+	/** Parts to deduct from inventory — the full cooked batch for whole-meal logs. */
+	private getInventoryDeductParts(): MealPart[] {
+		const base = this.getPreviewConsumedParts();
+		if (this.logWholeMeal && this.servingsCooked !== 1) {
+			return base.map(p => ({ ...p, quantity: p.quantity * this.servingsCooked }));
+		}
+		return base;
+	}
+
 	private renderInventoryPreview() {
 		if (!this.inventoryPreviewEl) return;
 		this.inventoryPreviewEl.empty();
@@ -457,10 +605,16 @@ export class LogEntryModal extends Modal {
 		const part = this.partIndex !== undefined ? this.entry.parts[this.partIndex] : this.entry.parts[0];
 		if (!part && !this.logWholeMeal) return;
 
-		const consumed = this.getPreviewConsumedParts();
+		const consumed = this.getInventoryDeductParts();
 		if (consumed.length === 0) return;
 
-		const changes = previewEntryInventoryChanges(this.entry, this.ingredients, this.inventoryLots, consumed);
+		const changes = previewEntryInventoryChanges(
+			this.entry,
+			this.ingredients,
+			this.inventoryLots,
+			consumed,
+			this.ingredientServings
+		);
 		this.renderChangesTable(changes);
 	}
 
@@ -483,8 +637,8 @@ export class LogEntryModal extends Modal {
 				const row = tbody.createEl("tr");
 				row.createEl("td", { text: change.lotLabel });
 				row.createEl("td", { text: change.partSummary });
-				row.createEl("td", { cls: "numeric-cell", text: `${change.before}${change.unit}` });
-				row.createEl("td", { cls: "numeric-cell", text: `${change.after}${change.unit}` });
+				row.createEl("td", { cls: "numeric-cell", text: change.beforeDisplay ?? `${change.before} ${change.unit}` });
+				row.createEl("td", { cls: "numeric-cell", text: change.afterDisplay ?? `${change.after} ${change.unit}` });
 			}
 		}
 
@@ -506,9 +660,11 @@ export class LogAllRemainingModal extends Modal {
 		app: any,
 		private slot: MealSlot,
 		private ingredients: Ingredient[],
+		private ingredientServings: IngredientServingRow[],
 		private inventoryLots: InventoryLot[],
 		private dayPlan: DayPlan,
-		private onSave: (plan: DayPlan, lots: InventoryLot[], warnings: string[], updateInventory: boolean) => Promise<void>
+		private onSave: (plan: DayPlan, lots: InventoryLot[], warnings: string[], updateInventory: boolean) => Promise<void>,
+		private dayRolloverMinutes: number | null = null
 	) {
 		super(app);
 	}
@@ -522,14 +678,41 @@ export class LogAllRemainingModal extends Modal {
 		const timeGroup = form.createEl("div", { cls: "input-group" });
 		timeGroup.createEl("label", { text: "Time eaten" });
 		const timeInput = timeGroup.createEl("input", { type: "time" }) as HTMLInputElement;
-		const now = new Date();
-		timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+		const useCurrentLabel = form.createEl("label", { cls: "log-inventory-toggle" });
+		const useCurrentCheckbox = useCurrentLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+		useCurrentLabel.createSpan({ text: " Use current time" });
+		const defaultTime = this.slot.plannedTime?.replace(/[^0-9:]/g, "").slice(0, 5);
+		const setTimeValue = () => {
+			if (useCurrentCheckbox.checked) {
+				const now = new Date();
+				timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+			} else if (defaultTime) {
+				timeInput.value = defaultTime;
+			} else {
+				const now = new Date();
+				timeInput.value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+			}
+		};
+		setTimeValue();
+		useCurrentCheckbox.addEventListener("change", setTimeValue);
 
-		const inventoryOptions = contentEl.createEl("div", { cls: "log-inventory-options" });
-		const updateLabel = inventoryOptions.createEl("label", { cls: "log-inventory-toggle" });
-		const updateCheckbox = updateLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
-		updateCheckbox.checked = true;
-		updateLabel.createSpan({ text: " Update inventory when logging" });
+		const slotParts = this.slot.entries.flatMap(e => e.parts.filter(p => p.quantity > 0));
+		const showInventory = hasInventoryForParts(slotParts, this.ingredients, this.inventoryLots, this.ingredientServings);
+
+		let updateCheckbox: HTMLInputElement | null = null;
+		if (showInventory) {
+			const inventoryOptions = contentEl.createEl("div", { cls: "log-inventory-options" });
+			const updateLabel = inventoryOptions.createEl("label", { cls: "log-inventory-toggle" });
+			updateCheckbox = updateLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+			updateCheckbox.checked = true;
+			updateLabel.createSpan({ text: " Update inventory when logging" });
+
+			const previewEl = contentEl.createEl("div", { cls: "log-inventory-preview" });
+			const changes = previewSlotInventoryChanges(this.slot, this.ingredients, this.inventoryLots, this.ingredientServings);
+			for (const change of changes.filter(c => c.applied)) {
+				previewEl.createEl("p", { text: formatInventoryChange(change) });
+			}
+		}
 
 		const actions = contentEl.createEl("div", { cls: "modal-actions" });
 		actions.createEl("button", { cls: "mod-cta", text: "Log all remaining" }).addEventListener("click", async () => {
@@ -537,15 +720,17 @@ export class LogAllRemainingModal extends Modal {
 				this.dayPlan,
 				this.slot.id,
 				timeInput.value,
-				updateCheckbox.checked,
+				updateCheckbox?.checked ?? false,
 				this.ingredients,
-				this.inventoryLots
+				this.inventoryLots,
+				this.dayRolloverMinutes,
+				this.ingredientServings
 			);
 			if (!result.logged) {
 				result.warnings.forEach(w => new Notice(w, 6000));
 				return;
 			}
-			await this.onSave(result.plan, result.inventoryLots, result.warnings, updateCheckbox.checked);
+			await this.onSave(result.plan, result.inventoryLots, result.warnings, updateCheckbox?.checked ?? false);
 			this.close();
 		});
 		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
@@ -556,7 +741,7 @@ export class LogAllRemainingModal extends Modal {
 	}
 }
 
-export class EditLogSlotModal extends Modal {
+export class EditLogMealTimeModal extends Modal {
 	constructor(
 		app: any,
 		private slot: MealSlot,
@@ -571,17 +756,17 @@ export class EditLogSlotModal extends Modal {
 
 	onOpen() {
 		const { contentEl } = this;
-		contentEl.addClass("edit-slot-modal");
+		contentEl.addClass("edit-meal-time-modal");
 		contentEl.createEl("h2", { text: `Edit: ${this.slot.name}` });
 
-		const form = contentEl.createEl("div", { cls: "edit-slot-form" });
-		const metaRow = form.createEl("div", { cls: "form-row edit-slot-meta" });
+		const form = contentEl.createEl("div", { cls: "edit-meal-time-form" });
+		const metaRow = form.createEl("div", { cls: "form-row edit-meal-time-meta" });
 
 		const nameGroup = metaRow.createEl("div", { cls: "input-group input-group-compact" });
 		nameGroup.createEl("label", { text: "Name" });
 		const nameInput = nameGroup.createEl("input", {
 			type: "text",
-			cls: "edit-slot-input-compact",
+			cls: "edit-meal-time-input-compact",
 		}) as HTMLInputElement;
 		nameInput.value = this.slot.name;
 
@@ -589,7 +774,7 @@ export class EditLogSlotModal extends Modal {
 		timeGroup.createEl("label", { text: "Time" });
 		const timeInput = timeGroup.createEl("input", {
 			type: "time",
-			cls: "edit-slot-input-compact",
+			cls: "edit-meal-time-input-compact",
 		}) as HTMLInputElement;
 		if (this.slot.loggedAt) timeInput.value = this.slot.loggedAt.replace(/[^0-9:]/g, "");
 
@@ -606,9 +791,9 @@ export class EditLogSlotModal extends Modal {
 		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
 
 		if (this.onDelete) {
-			const deleteBtn = actions.createEl("button", { cls: "mod-warning", text: "Delete slot" });
+			const deleteBtn = actions.createEl("button", { cls: "mod-warning", text: "Delete meal time" });
 			deleteBtn.addEventListener("click", async () => {
-				if (!confirm(`Delete logged slot "${this.slot.name}"?`)) return;
+				if (!confirm(`Delete logged meal time "${this.slot.name}"?`)) return;
 				await this.onDelete!();
 				this.close();
 			});
@@ -619,17 +804,17 @@ export class EditLogSlotModal extends Modal {
 		container.empty();
 
 		if (this.slot.entries.length === 0) {
-			container.createEl("p", { cls: "edit-entry-empty", text: "No entries in this slot." });
+			container.createEl("p", { cls: "edit-entry-empty", text: "No entries in this meal time." });
 			return;
 		}
 
 		for (const entry of this.slot.entries) {
 			const entryEl = container.createEl("div", { cls: "edit-entry" });
 			const entryHeader = entryEl.createEl("div", { cls: "edit-entry-header" });
-			entryHeader.createEl("strong", { text: entry.name });
+			entryHeader.createEl("strong", { text: resolveSlotEntryDisplayName(entry, this.ingredients) });
 			mountDeleteButton(entryHeader, {
 				label: "Remove entry from log",
-				confirmMessage: `Remove "${entry.name}" from this log?`,
+				confirmMessage: `Remove "${resolveSlotEntryDisplayName(entry, this.ingredients)}" from this log?`,
 				onDelete: () => {
 					this.slot.entries = this.slot.entries.filter(e => e.id !== entry.id);
 					this.renderEntriesEditor(container);
@@ -639,9 +824,7 @@ export class EditLogSlotModal extends Modal {
 			for (const part of entry.parts) {
 				const row = entryEl.createEl("div", { cls: "edit-part" });
 				const ingredient = this.ingredients.find(i => i.ingredient === part.ingredient);
-				const displayName = ingredient
-					? getIngredientDisplayName(ingredient)
-					: part.ingredient.replace(/_/g, " ");
+				const displayName = resolveIngredientDisplayName(part.ingredient, this.ingredients);
 
 				const qtyUnitWrap = row.createEl("span", { cls: "part-qty-unit-wrap" });
 				mountPartUnitControls(qtyUnitWrap, {
@@ -653,6 +836,243 @@ export class EditLogSlotModal extends Modal {
 				row.createEl("span", { cls: "edit-part-name", text: displayName });
 			}
 		}
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+export class LeftoverModal extends Modal {
+	constructor(
+		app: any,
+		private defaultName: string,
+		private alreadySaved: boolean,
+		private onSave: (name: string, servings: number) => Promise<void>
+	) {
+		super(app);
+	}
+
+	onOpen() {
+		const { contentEl } = this;
+		contentEl.addClass("leftover-modal");
+		contentEl.createEl("h2", { text: "Mark as leftover" });
+		contentEl.createEl("p", {
+			cls: "leftover-hint",
+			text: this.alreadySaved
+				? "Adds an inventory leftover with a 2-day reminder so you can finish it later."
+				: "Saves this meal and adds an inventory leftover with a 2-day reminder so you can finish it later.",
+		});
+
+		const nameGroup = contentEl.createEl("div", { cls: "input-group" });
+		nameGroup.createEl("label", { text: "Meal name" });
+		const nameInput = nameGroup.createEl("input", { type: "text" }) as HTMLInputElement;
+		nameInput.value = this.defaultName;
+
+		const servingsGroup = contentEl.createEl("div", { cls: "input-group" });
+		servingsGroup.createEl("label", { text: "Servings left" });
+		const servingsInput = servingsGroup.createEl("input", { type: "number" }) as HTMLInputElement;
+		servingsInput.step = "0.5";
+		servingsInput.min = "0.1";
+		servingsInput.value = "1";
+
+		const actions = contentEl.createEl("div", { cls: "modal-actions" });
+		actions.createEl("button", { cls: "mod-cta", text: "Save leftover" }).addEventListener("click", async () => {
+			const name = nameInput.value.trim() || this.defaultName.trim() || "Leftover meal";
+			const servings = parseServingsValue(servingsInput.value);
+			if (servings === null) {
+				new Notice("Enter a valid number of servings");
+				return;
+			}
+			await this.onSave(name, servings);
+			this.close();
+		});
+		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+type QuickLogMode = "ingredient" | "meal";
+
+export class QuickLogModal extends Modal {
+	private mode: QuickLogMode = "ingredient";
+	private selectedIngredient: Ingredient | null = null;
+	private ingredientPart: MealPart | null = null;
+	private selectedTemplate: MealTemplate | null = null;
+	private templateServings = 1;
+	private bodyEl: HTMLElement | null = null;
+	private timeInput: HTMLInputElement | null = null;
+	private updateInventory = true;
+
+	constructor(
+		app: any,
+		private ingredients: Ingredient[],
+		private templates: MealTemplate[],
+		private ingredientServings: IngredientServingRow[],
+		private inventoryLots: InventoryLot[],
+		private dayPlan: DayPlan,
+		private onSave: (plan: DayPlan, lots: InventoryLot[], warnings: string[], updateInventory: boolean) => Promise<void>,
+		private dayRolloverMinutes: number | null = null
+	) {
+		super(app);
+	}
+
+	onOpen() {
+		const { contentEl } = this;
+		contentEl.addClass("quick-log-modal");
+		contentEl.createEl("h2", { text: "Quick log" });
+		contentEl.createEl("p", {
+			cls: "quick-log-hint",
+			text: "Log a meal or ingredient straight to today — no meal time needed.",
+		});
+
+		const toggle = contentEl.createEl("div", { cls: "quick-log-toggle" });
+		const ingBtn = toggle.createEl("button", { text: "Ingredient" });
+		const mealBtn = toggle.createEl("button", { text: "Meal" });
+		const syncToggle = () => {
+			ingBtn.toggleClass("is-active", this.mode === "ingredient");
+			mealBtn.toggleClass("is-active", this.mode === "meal");
+		};
+		ingBtn.addEventListener("click", () => {
+			this.mode = "ingredient";
+			syncToggle();
+			this.renderBody();
+		});
+		mealBtn.addEventListener("click", () => {
+			this.mode = "meal";
+			syncToggle();
+			this.renderBody();
+		});
+		syncToggle();
+
+		this.bodyEl = contentEl.createEl("div", { cls: "quick-log-body" });
+		this.renderBody();
+
+		const timeGroup = contentEl.createEl("div", { cls: "input-group" });
+		timeGroup.createEl("label", { text: "Time" });
+		this.timeInput = timeGroup.createEl("input", { type: "time" }) as HTMLInputElement;
+		this.timeInput.value = formatLocalTimeHHmm();
+
+		const invLabel = contentEl.createEl("label", { cls: "log-inventory-toggle" });
+		const invCheckbox = invLabel.createEl("input", { type: "checkbox" }) as HTMLInputElement;
+		invCheckbox.checked = this.updateInventory;
+		invLabel.createSpan({ text: " Update inventory when logging" });
+		invCheckbox.addEventListener("change", () => {
+			this.updateInventory = invCheckbox.checked;
+		});
+
+		const actions = contentEl.createEl("div", { cls: "modal-actions" });
+		actions.createEl("button", { cls: "mod-cta", text: "Log" }).addEventListener("click", () => void this.submit());
+		actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+	}
+
+	private renderBody() {
+		if (!this.bodyEl) return;
+		this.bodyEl.empty();
+		if (this.mode === "ingredient") {
+			this.renderIngredientBody(this.bodyEl);
+		} else {
+			this.renderMealBody(this.bodyEl);
+		}
+	}
+
+	private renderIngredientBody(host: HTMLElement) {
+		const picker = host.createEl("div", { cls: "quick-log-picker" });
+		setupInlineIngredientPicker(picker, {
+			ingredients: this.ingredients,
+			onSelect: (ing) => {
+				this.selectedIngredient = ing;
+				this.ingredientPart = createMealPart(
+					ing.ingredient,
+					1,
+					getDefaultUnitForIngredient(ing, this.ingredientServings)
+				);
+				this.renderBody();
+			},
+		});
+
+		if (this.selectedIngredient && this.ingredientPart) {
+			const selected = host.createEl("div", { cls: "quick-log-selected" });
+			const qtyWrap = selected.createEl("span", { cls: "part-qty-unit-wrap" });
+			mountPartUnitControls(qtyWrap, {
+				part: this.ingredientPart,
+				ingredient: this.selectedIngredient,
+				servingRows: this.ingredientServings,
+				onChange: () => {},
+			});
+			selected.createEl("span", {
+				cls: "part-ingredient-name",
+				text: getIngredientDisplayName(this.selectedIngredient),
+			});
+		}
+	}
+
+	private renderMealBody(host: HTMLElement) {
+		const picker = host.createEl("div", { cls: "quick-log-picker" });
+		setupInlineMealPicker(picker, {
+			templates: this.templates,
+			onSelectTemplate: (template, servings) => {
+				this.selectedTemplate = template;
+				this.templateServings = servings;
+				this.renderBody();
+			},
+			onCreateMeal: () => {
+				new Notice("Create meals in the Plan section; Quick log only picks existing templates.");
+			},
+		});
+
+		if (this.selectedTemplate) {
+			const selected = host.createEl("div", { cls: "quick-log-selected" });
+			selected.createEl("span", {
+				cls: "part-ingredient-name",
+				text: `${this.selectedTemplate.name} ×${this.templateServings}`,
+			});
+		}
+	}
+
+	private async submit() {
+		const loggedAt = this.timeInput?.value || formatLocalTimeHHmm();
+
+		let consumed: MealPart[];
+		let entry: { type: "ingredient" | "meal"; name: string; templateId?: string };
+
+		if (this.mode === "ingredient") {
+			if (!this.selectedIngredient || !this.ingredientPart || this.ingredientPart.quantity <= 0) {
+				new Notice("Pick an ingredient and quantity first");
+				return;
+			}
+			consumed = [{ ...this.ingredientPart }];
+			entry = { type: "ingredient", name: getIngredientDisplayName(this.selectedIngredient) };
+		} else {
+			if (!this.selectedTemplate) {
+				new Notice("Pick a meal template first");
+				return;
+			}
+			consumed = scaleMealParts(
+				this.selectedTemplate.parts.map(p => ({ ...p })),
+				this.templateServings
+			);
+			entry = { type: "meal", name: this.selectedTemplate.name, templateId: this.selectedTemplate.id };
+		}
+
+		const result = applyQuickLog({
+			plan: this.dayPlan,
+			loggedAt,
+			entry,
+			consumed,
+			updateInventory: this.updateInventory,
+			ingredients: this.ingredients,
+			inventoryLots: this.inventoryLots,
+			servingRows: this.ingredientServings,
+			rolloverMinutes: this.dayRolloverMinutes,
+		});
+
+		await this.onSave(result.plan, result.inventoryLots, result.warnings, this.updateInventory);
+		result.warnings.forEach(w => new Notice(w, 5000));
+		this.close();
 	}
 
 	onClose() {
